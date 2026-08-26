@@ -1,38 +1,211 @@
 #!/bin/bash
-DATA_PATH="/home/hluser/hl/data"
+set -uo pipefail
 
-# Folders to exclude from pruning
-# Example: EXCLUDES=("visor_child_stderr" "rate_limited_ips" "node_logs")
-EXCLUDES=("visor_child_stderr")
+DATA_PATH="${NODE_DATA_PATH:-/home/hluser/hl/data}"
+BACKUP_PATH="${NODE_BACKUP_PATH:-/home/hluser/backup_data/node_data}"
+RETENTION_MINUTES="${NODE_RETENTION_MINUTES:-120}"
+LOCK_FILE="/tmp/hyperliquid-node-data-archive.lock"
 
-# Log startup for debugging
-echo "$(date): Prune script started" >> /proc/1/fd/1
+DEFAULT_STREAM_DIRS=(
+    "node_order_statuses_by_block"
+    "node_raw_book_diffs_by_block"
+    "node_fills_by_block"
+    "node_twap_statuses_by_block"
+)
 
-# Check if data directory exists
+STREAM_DIRS=()
+if [ -n "${NODE_ARCHIVE_STREAMS:-}" ]; then
+    IFS=',' read -r -a requested_streams <<< "$NODE_ARCHIVE_STREAMS"
+    for requested_stream in "${requested_streams[@]}"; do
+        case "$requested_stream" in
+            node_order_statuses_by_block|node_raw_book_diffs_by_block|node_fills_by_block|node_twap_statuses_by_block)
+                STREAM_DIRS+=("$requested_stream")
+                ;;
+            *)
+                printf 'Unsupported NODE_ARCHIVE_STREAMS entry: %s\n' "$requested_stream" >&2
+                exit 2
+                ;;
+        esac
+    done
+else
+    STREAM_DIRS=("${DEFAULT_STREAM_DIRS[@]}")
+fi
+
+ARCHIVE_ABCI="${NODE_ARCHIVE_ABCI:-true}"
+if [ "$ARCHIVE_ABCI" != true ] && [ "$ARCHIVE_ABCI" != false ]; then
+    printf 'NODE_ARCHIVE_ABCI must be true or false\n' >&2
+    exit 2
+fi
+
+log() {
+    printf '%s: %s\n' "$(date --iso-8601=seconds)" "$*"
+}
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+    log "Another archive run is still active; skipping this run"
+    exit 0
+fi
+
 if [ ! -d "$DATA_PATH" ]; then
-    echo "$(date): Error: Data directory $DATA_PATH does not exist." >> /proc/1/fd/1
+    log "Data directory does not exist: $DATA_PATH"
     exit 1
 fi
 
-echo "$(date): Starting pruning process at $(date)" >> /proc/1/fd/1
+if ! mkdir -p "$BACKUP_PATH"; then
+    log "Unable to create backup directory: $BACKUP_PATH"
+    exit 1
+fi
 
-# Get directory size before pruning
-size_before=$(du -sh "$DATA_PATH" | cut -f1)
-files_before=$(find "$DATA_PATH" -type f | wc -l)
-echo "$(date): Size before pruning: $size_before with $files_before files" >> /proc/1/fd/1
+archived_files=0
+archived_bytes=0
+failed_files=0
 
-# Build the -prune arguments for excluding directories
-PRUNE_ARGS=()
-for dir in "${EXCLUDES[@]}"; do
-    PRUNE_ARGS+=(-path "*/$dir" -prune -o)
+# Compress one stable source file into a temporary file on the backup volume,
+# verify the gzip stream, atomically publish it, and only then remove the
+# source. If the source changes while being compressed, it is left untouched.
+archive_gzip() {
+    local source=$1
+    local destination=$2
+    local destination_directory
+    local temporary
+    local before
+    local after
+    local source_bytes
+
+    if [ ! -f "$source" ]; then
+        log "Source disappeared before it could be archived: $source"
+        return 1
+    fi
+
+    destination_directory=$(dirname -- "$destination") || return 1
+    if ! mkdir -p "$destination_directory"; then
+        log "Unable to create archive directory: $destination_directory"
+        return 1
+    fi
+
+    before=$(stat -c '%s:%y' -- "$source") || return 1
+    source_bytes=$(stat -c '%s' -- "$source") || return 1
+    temporary="${destination}.tmp.$$"
+    rm -f -- "$temporary"
+
+    log "Archiving $source -> $destination"
+    if ! ionice -c 3 nice -n 19 gzip -1 -c -- "$source" > "$temporary"; then
+        log "Compression failed; source retained: $source"
+        rm -f -- "$temporary"
+        return 1
+    fi
+
+    after=$(stat -c '%s:%y' -- "$source") || {
+        log "Unable to re-stat source; source retained: $source"
+        rm -f -- "$temporary"
+        return 1
+    }
+    if [ "$before" != "$after" ]; then
+        log "Source changed during compression; source retained for retry: $source"
+        rm -f -- "$temporary"
+        return 1
+    fi
+
+    if ! gzip -t -- "$temporary"; then
+        log "Archive verification failed; source retained: $source"
+        rm -f -- "$temporary"
+        return 1
+    fi
+
+    if ! mv -f -- "$temporary" "$destination"; then
+        log "Unable to publish archive; source retained: $source"
+        rm -f -- "$temporary"
+        return 1
+    fi
+    if ! touch -r "$source" "$destination"; then
+        log "Unable to preserve archive timestamp; source retained: $source"
+        return 1
+    fi
+    if ! rm -f -- "$source"; then
+        log "Archive was written but source could not be removed: $source"
+        return 1
+    fi
+
+    archived_files=$((archived_files + 1))
+    archived_bytes=$((archived_bytes + source_bytes))
+    return 0
+}
+
+log "Archive run started; stream retention is ${RETENTION_MINUTES} minutes"
+
+# Node batch files contain one JSON object per line, so archived stream files
+# use the .jsonl.gz suffix while retaining their original directory layout.
+for directory in "${STREAM_DIRS[@]}"; do
+    source_root="${DATA_PATH}/${directory}"
+    [ -d "$source_root" ] || continue
+
+    while IFS= read -r -d '' source; do
+        relative_path=${source#"${DATA_PATH}/"}
+        destination="${BACKUP_PATH}/${relative_path}.jsonl.gz"
+        if ! archive_gzip "$source" "$destination"; then
+            failed_files=$((failed_files + 1))
+        fi
+    done < <(find "$source_root" -type f -mmin +"$RETENTION_MINUTES" -print0)
+
+    find "$source_root" -mindepth 1 -depth -type d -empty -delete
 done
 
-# Delete data older than 48 hours = 60 minutes * 48 hours
-HOURS=$((60*48))
-find "$DATA_PATH" -mindepth 1 "${PRUNE_ARGS[@]}" -type f -mmin +$HOURS -exec rm {} +
+# periodic_abci_state_statuses acts as the completion marker for an RMP file.
+# Keep the two greatest completed heights in the live data directory. Older
+# binary MessagePack states are archived as .rmp.gz rather than mislabeled as
+# JSONL. An in-progress RMP without a completion marker is never touched.
+ABCI_DIR="${DATA_PATH}/periodic_abci_states"
+ABCI_STATUS_DIR="${DATA_PATH}/periodic_abci_state_statuses"
 
-# Get directory size after pruning
-size_after=$(du -sh "$DATA_PATH" | cut -f1)
-files_after=$(find "$DATA_PATH" -type f | wc -l)
-echo "$(date): Size after pruning: $size_after with $files_after files" >> /proc/1/fd/1
-echo "$(date): Pruning completed. Reduced from $size_before to $size_after ($(($files_before - $files_after)) files removed)." >> /proc/1/fd/1
+if [ "$ARCHIVE_ABCI" = true ] && [ -d "$ABCI_DIR" ] && [ -d "$ABCI_STATUS_DIR" ]; then
+    mapfile -t completed_snapshots < <(
+        find "$ABCI_STATUS_DIR" -type f -printf '%f\t%P\n' |
+            sort -t $'\t' -k1,1nr
+    )
+
+    if [ "${#completed_snapshots[@]}" -gt 2 ]; then
+        for record in "${completed_snapshots[@]:2}"; do
+            relative_status_path=${record#*$'\t'}
+            state_source="${ABCI_DIR}/${relative_status_path}.rmp"
+            state_destination="${BACKUP_PATH}/periodic_abci_states/${relative_status_path}.rmp.gz"
+            marker_source="${ABCI_STATUS_DIR}/${relative_status_path}"
+            marker_destination="${BACKUP_PATH}/periodic_abci_state_statuses/${relative_status_path}"
+
+            state_archived=false
+            if [ -f "$state_source" ]; then
+                if archive_gzip "$state_source" "$state_destination"; then
+                    state_archived=true
+                else
+                    failed_files=$((failed_files + 1))
+                fi
+            elif [ -f "$state_destination" ] && gzip -t -- "$state_destination"; then
+                # Recover cleanly if a previous run archived the RMP but was
+                # interrupted before moving its completion marker.
+                state_archived=true
+            else
+                log "Completed ABCI marker has no readable state: $marker_source"
+                failed_files=$((failed_files + 1))
+            fi
+
+            if [ "$state_archived" = true ]; then
+                marker_directory=$(dirname -- "$marker_destination")
+                if mkdir -p "$marker_directory" && cp -p -- "$marker_source" "$marker_destination"; then
+                    rm -f -- "$marker_source"
+                else
+                    log "Unable to archive ABCI completion marker: $marker_source"
+                    failed_files=$((failed_files + 1))
+                fi
+            fi
+        done
+    fi
+
+    find "$ABCI_DIR" -mindepth 1 -depth -type d -empty -delete
+    find "$ABCI_STATUS_DIR" -mindepth 1 -depth -type d -empty -delete
+fi
+
+log "Archive run completed: ${archived_files} files, ${archived_bytes} source bytes, ${failed_files} failures"
+
+if [ "$failed_files" -ne 0 ]; then
+    exit 1
+fi

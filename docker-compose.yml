@@ -1,21 +1,107 @@
-name: "hyperliquid"
+name: hyperliquid-mainnet
 
 services:
   node:
+    build:
+      context: .
+      args:
+        CHAIN: Mainnet
+        HL_VISOR_URL: https://binaries.hyperliquid.xyz/Mainnet/hl-visor
+        HL_VISOR_ASC_URL: https://binaries.hyperliquid.xyz/Mainnet/hl-visor.asc
     restart: unless-stopped
-    build: .
+    command:
+      - --replica-cmds-style
+      - recent-actions
+      - --write-fills
+      - --write-order-statuses
+      - --write-raw-book-diffs
+      - --batch-by-block
+      - --disable-output-file-buffering
+      - --serve-info
     ports:
       - "4000-4010:4000-4010"
+      # Info API: http://127.0.0.1:3001/info
+      - "127.0.0.1:3001:3001"
+      # Order book WebSocket (the orderbook service shares the node network namespace)
+      - "127.0.0.1:8000:8000"
     volumes:
-      - hl-data:/home/hluser/hl/data
+      - type: bind
+        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        target: /home/hluser/hl/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HL_STATE_DIR:-/home/ec2-user/hl/node/hyperliquid_data}
+        target: /home/hluser/hl/hyperliquid_data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HL_GOSSIP_CONFIG:-/home/ec2-user/hl/override_gossip_config.json}
+        target: /home/hluser/override_gossip_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 2m
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
 
   pruner:
+    build:
+      context: ./pruner
+    init: true
     restart: unless-stopped
-    build: ./pruner
+    depends_on:
+      node:
+        condition: service_started
     volumes:
-      - hl-data:/home/hluser/hl/data
+      - type: bind
+        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        target: /home/hluser/hl/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HL_BACKUP_DATA_DIR:-/home/ec2-user/hl/backup_data/node_data}
+        target: /home/hluser/backup_data/node_data
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
 
-
-volumes:
-  hl-data:
-    driver: local
+  orderbook:
+    image: hyperliquid-mainnet-orderbook:latest
+    build:
+      context: ../order_book_server_cpp
+      dockerfile: Dockerfile.runtime
+    init: true
+    restart: unless-stopped
+    depends_on:
+      node:
+        condition: service_started
+    network_mode: service:node
+    command:
+      - --address
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --websocket-compression-level
+      - "1"
+      - --streams
+      - l2Book,l4Book,triggerOrders,twapOrders
+      - --disable-periodic-snapshot-validation
+    volumes:
+      - type: bind
+        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        target: /home/hluser/hl/data
+        bind:
+          create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"

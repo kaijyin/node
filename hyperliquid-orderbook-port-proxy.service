@@ -1,0 +1,15 @@
+[Unit]
+Description=Temporary loopback port for the containerized Hyperliquid orderbook
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/ncat -4 -n --listen 127.0.0.1 8000 --keep-open --exec /home/ec2-user/hl/node/host-orderbook-port-connect.sh
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
