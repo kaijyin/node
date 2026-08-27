@@ -4,7 +4,13 @@ set -uo pipefail
 DATA_PATH="${NODE_DATA_PATH:-/home/hluser/hl/data}"
 BACKUP_PATH="${NODE_BACKUP_PATH:-/home/hluser/backup_data/node_data}"
 RETENTION_MINUTES="${NODE_RETENTION_MINUTES:-120}"
+BACKUP_RETENTION_MINUTES="${NODE_BACKUP_RETENTION_MINUTES:-1440}"
 LOCK_FILE="/tmp/hyperliquid-node-data-archive.lock"
+
+if ! [[ "$BACKUP_RETENTION_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'NODE_BACKUP_RETENTION_MINUTES must be a positive integer\n' >&2
+    exit 2
+fi
 
 DEFAULT_STREAM_DIRS=(
     "node_order_statuses_by_block"
@@ -60,6 +66,8 @@ fi
 archived_files=0
 archived_bytes=0
 failed_files=0
+deleted_backup_files=0
+deleted_backup_bytes=0
 
 # Compress one stable source file into a temporary file on the backup volume,
 # verify the gzip stream, atomically publish it, and only then remove the
@@ -204,7 +212,29 @@ if [ "$ARCHIVE_ABCI" = true ] && [ -d "$ABCI_DIR" ] && [ -d "$ABCI_STATUS_DIR" ]
     find "$ABCI_STATUS_DIR" -mindepth 1 -depth -type d -empty -delete
 fi
 
-log "Archive run completed: ${archived_files} files, ${archived_bytes} source bytes, ${failed_files} failures"
+# Keep only the most recent backup data. GNU find rounds file ages down to
+# whole minutes, so subtract one to delete files as soon as they reach the
+# configured retention period (24 hours by default).
+backup_age_minutes=$((BACKUP_RETENTION_MINUTES - 1))
+while IFS= read -r -d '' backup_file; do
+    backup_bytes=$(stat -c '%s' -- "$backup_file") || {
+        log "Unable to stat expired backup: $backup_file"
+        failed_files=$((failed_files + 1))
+        continue
+    }
+
+    if rm -f -- "$backup_file"; then
+        deleted_backup_files=$((deleted_backup_files + 1))
+        deleted_backup_bytes=$((deleted_backup_bytes + backup_bytes))
+    else
+        log "Unable to delete expired backup: $backup_file"
+        failed_files=$((failed_files + 1))
+    fi
+done < <(find "$BACKUP_PATH" -type f -mmin +"$backup_age_minutes" -print0)
+
+find "$BACKUP_PATH" -mindepth 1 -depth -type d -empty -delete
+
+log "Archive run completed: ${archived_files} archived files, ${archived_bytes} source bytes, ${deleted_backup_files} expired backup files deleted, ${deleted_backup_bytes} backup bytes deleted, ${failed_files} failures"
 
 if [ "$failed_files" -ne 0 ]; then
     exit 1

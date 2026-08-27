@@ -53,6 +53,8 @@ services:
       context: ./pruner
     init: true
     restart: unless-stopped
+    environment:
+      NODE_BACKUP_RETENTION_MINUTES: ${NODE_BACKUP_RETENTION_MINUTES:-1440}
     depends_on:
       node:
         condition: service_started
@@ -92,7 +94,7 @@ services:
       - --websocket-compression-level
       - "1"
       - --streams
-      - l2Book,l4Book,triggerOrders,twapOrders
+      - l2Book,l4Book,triggerOrders,twapOrders,l4_full
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind
