@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
     command:
       - --replica-cmds-style
-      - recent-actions
+      - actions-and-responses
       - --write-fills
       - --write-order-statuses
       - --write-raw-book-diffs
@@ -54,7 +54,8 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      NODE_BACKUP_RETENTION_MINUTES: ${NODE_BACKUP_RETENTION_MINUTES:-1440}
+      NODE_RETENTION_MINUTES: ${NODE_RETENTION_MINUTES:-2880}
+      NODE_SHORT_RETENTION_MINUTES: ${NODE_SHORT_RETENTION_MINUTES:-120}
     depends_on:
       node:
         condition: service_started
@@ -62,11 +63,6 @@ services:
       - type: bind
         source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
         target: /home/hluser/hl/data
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ${HL_BACKUP_DATA_DIR:-/home/ec2-user/hl/backup_data/node_data}
-        target: /home/hluser/backup_data/node_data
         bind:
           create_host_path: false
     logging:
@@ -95,6 +91,8 @@ services:
       - "1"
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full
+      - --coins
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,CASHCAT,LINK,SUI,XMR,kPEPE,AAVE,BNB
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind
