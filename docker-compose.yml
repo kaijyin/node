@@ -55,7 +55,6 @@ services:
     restart: unless-stopped
     environment:
       NODE_RETENTION_MINUTES: ${NODE_RETENTION_MINUTES:-2880}
-      NODE_SHORT_RETENTION_MINUTES: ${NODE_SHORT_RETENTION_MINUTES:-120}
     depends_on:
       node:
         condition: service_started
