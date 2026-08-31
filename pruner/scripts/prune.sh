@@ -2,7 +2,7 @@
 set -uo pipefail
 
 DATA_PATH="${NODE_DATA_PATH:-/home/hluser/hl/data}"
-RETENTION_MINUTES="${NODE_RETENTION_MINUTES:-2880}"
+RETENTION_MINUTES="${NODE_RETENTION_MINUTES:-360}"
 LOCK_FILE="/tmp/hyperliquid-node-data-prune.lock"
 
 if ! [[ "$RETENTION_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
@@ -57,7 +57,7 @@ delete_source() {
 
 log "Cleanup run started; live retention is ${RETENTION_MINUTES} minutes"
 
-# Stream files are live-only and retained for 48 hours by default.
+# Stream files are live-only and retained for 6 hours by default.
 for directory in "${STREAM_DIRS[@]}"; do
     source_root="${DATA_PATH}/${directory}"
     [ -d "$source_root" ] || continue
@@ -86,7 +86,7 @@ if [ -d "$REPLICA_DIR" ]; then
 fi
 
 # periodic_abci_state_statuses acts as the completion marker for an RMP file.
-# Completed states are retained for 48 hours by default, based on the marker's
+# Completed states are retained for 6 hours by default, based on the marker's
 # modification time. An in-progress RMP without a completion marker is never
 # touched.
 ABCI_DIR="${DATA_PATH}/periodic_abci_states"

@@ -54,7 +54,7 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      NODE_RETENTION_MINUTES: ${NODE_RETENTION_MINUTES:-2880}
+      NODE_RETENTION_MINUTES: ${NODE_RETENTION_MINUTES:-360}
     depends_on:
       node:
         condition: service_started
@@ -91,7 +91,7 @@ services:
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full
       - --coins
-      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,CASHCAT,LINK,SUI,XMR,kPEPE,AAVE,BNB
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,CASHCAT,LINK,SUI,XMR,kPEPE,AAVE,BNB,xyz:CL,xyz:SILVER,xyz:SKHX,xyz:SNDK,xyz:NVDA
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind
