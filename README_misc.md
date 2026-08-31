@@ -42,6 +42,17 @@ journalctl -u hl-visor -f
 ```
 
 ### Running with Docker
+To select the three lowest-scoring Mainnet root nodes, install the generated
+gossip configuration, and deploy the full Docker stack, run:
+
+```bash
+./deploy_node.sh
+```
+
+The deployment stops before changing the running containers if seed selection
+or generated-config validation fails. It returns successfully only after the
+node info API is responsive and the orderbook container remains running.
+
 To build the node, run:
 
 ```bash

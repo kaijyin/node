@@ -1,122 +1,122 @@
-# Running a node
+# 运行节点
 
-## Machine Specs
+## 机器配置要求
 
-| Role          | vCPUs | RAM    | Storage    |
-| ------------- | ----- | ------ | ---------- |
-| Validator     | 32    | 128 GB | 1 TB SSD   |
-| Non-Validator | 16    | 128 GB | 500 GB SSD |
+| 角色       | vCPU | 内存   | 存储空间   |
+| ---------- | ---- | ------ | ---------- |
+| 验证节点   | 32   | 128 GB | 1 TB SSD   |
+| 非验证节点 | 16   | 128 GB | 500 GB SSD |
 
-Currently only Ubuntu 24.04 is supported.
+目前仅支持 Ubuntu 24.04。
 
-Ports 4001 and 4002 are used for gossip and must be open to the public. Otherwise, the node IP address will be deprioritized by peers in the p2p network.
+端口 4001 和 4002 用于 gossip 通信，必须对公网开放。否则，节点 IP 地址在 p2p 网络中的优先级会被其他节点降低。
 
-For lowest latency, run the node in Tokyo, Japan.
+如需获得最低延迟，请在日本东京运行节点。
 
 ---
 
-## Setup
+## 设置
 
-### Configure Chain
+### 配置网络
 
-For testing, configure your chain as follows:
+测试时，请按以下方式配置网络：
 
-- **Testnet**:
+- **Testnet**：
   ```bash
   echo '{"chain": "Testnet"}' > ~/visor.json
   ```
-- **Mainnet**:
+- **Mainnet**：
   ```bash
   echo '{"chain": "Mainnet"}' > ~/visor.json
   ```
 
-### Download the Visor Binary
+### 下载 Visor 二进制文件
 
-The visor binary spawns and manages the child node process.
+visor 二进制程序负责启动和管理子节点进程。
 
-- **Testnet**:
+- **Testnet**：
   ```bash
   curl https://binaries.hyperliquid-testnet.xyz/Testnet/hl-visor > ~/hl-visor && chmod a+x ~/hl-visor
   ```
-- **Mainnet**:
+- **Mainnet**：
   ```bash
   curl https://binaries.hyperliquid.xyz/Mainnet/hl-visor > ~/hl-visor && chmod a+x ~/hl-visor
   ```
 
 ---
 
-## Verify Signed Binaries
+## 验证二进制文件签名
 
-Binaries are signed for extra security. The public key is found at `pub_key.asc` in this repo.
+为提高安全性，二进制文件均带有签名。公钥位于本仓库的 `pub_key.asc` 文件中。
 
-1. **Import the Key:**
+1. **导入公钥：**
 
    ```bash
    gpg --import pub_key.asc
    ```
 
-2. **Verify the Binary:**
-   Signatures are located at `{binary}.asc`.
-   - **Testnet**:
+2. **验证二进制文件：**
+   签名文件位于 `{binary}.asc`。
+   - **Testnet**：
      ```bash
      curl https://binaries.hyperliquid-testnet.xyz/Testnet/hl-visor.asc > hl-visor.asc
      gpg --verify hl-visor.asc hl-visor
      ```
-   - **Mainnet**:
+   - **Mainnet**：
      ```bash
      curl https://binaries.hyperliquid.xyz/Mainnet/hl-visor.asc > hl-visor.asc
      gpg --verify hl-visor.asc hl-visor
      ```
 
-`hl-visor` will also verify `hl-node` automatically and will not upgrade on verification failure. **Important:** The public key must be imported as shown above. Optionally, sign the key using `gpg --sign-key` to avoid warnings when verifying its signatures.
+`hl-visor` 也会自动验证 `hl-node`，验证失败时不会升级。**重要提示：** 必须按照上述方式导入公钥。也可以使用 `gpg --sign-key` 对该公钥签名，以免验证签名时出现警告。
 
 ---
 
-## Running Non-Validator
+## 运行非验证节点
 
-To start a non-validator node:
+使用以下命令启动非验证节点：
 
 ```bash
 ~/hl-visor run-non-validator
 ```
 
-It may take a while as the node navigates the network to find an appropriate peer to stream from. Logs such as `applied block X` indicate that the node is streaming live data.
+节点需要在网络中寻找合适的对等节点来获取数据流，因此启动过程可能需要一些时间。出现 `applied block X` 之类的日志，表示节点正在接收实时数据。
 
-> **Note:** The same command is used regardless of whether your chain is set to Testnet or Mainnet (as configured in `~/visor.json`).
+> **注意：** 无论在 `~/visor.json` 中配置的是 Testnet 还是 Mainnet，都使用同一条命令。
 
 ---
 
-## Reading L1 Data
+## 读取 L1 数据
 
-The node writes data to `~/hl/data`. With default settings, the network will generate around 100 GB of logs per day, so it is recommended to archive or delete old files.
+节点会将数据写入 `~/hl/data`。在默认配置下，网络每天会产生约 100 GB 日志，因此建议归档或删除旧文件。
 
-For more information about examples and all the data types that can be written, refer to [docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data).
+有关示例及所有可写入数据类型的更多信息，请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data)。
 
-- **Transaction Blocks:**
-  Blocks parsed as transactions are streamed to:
+- **交易区块：**
+  解析为交易的区块会流式写入：
 
   ```
   ~/hl/data/replica_cmds/{start_time}/{date}/{height}
   ```
 
-- **State Snapshots:**
-  State snapshots are saved every 10,000 blocks to:
+- **状态快照：**
+  每 10,000 个区块保存一次状态快照：
 
   ```
   ~/hl/data/periodic_abci_states/{date}/{height}.rmp
   ```
 
-  To translate the state to JSON for examination:
-  - **Testnet**:
+  如需将状态转换为 JSON 以便检查：
+  - **Testnet**：
     ```bash
     ./hl-node --chain Testnet translate-abci-state ~/hl/data/periodic_abci_states/{date}/{height}.rmp /tmp/out.json
     ```
-  - **Mainnet**:
+  - **Mainnet**：
     ```bash
     ./hl-node --chain Mainnet translate-abci-state ~/hl/data/periodic_abci_states/{date}/{height}.rmp /tmp/out.json
     ```
 
-  To compute L4 book snapshots (full onchain order information) from a state snapshot file:
+  如需从状态快照文件计算 L4 订单簿快照（完整的链上订单信息）：
 
   ```bash
   ./hl-node --chain <chain> compute-l4-snapshots <abci-state-path> <out-path>
@@ -124,58 +124,58 @@ For more information about examples and all the data types that can be written, 
 
 ---
 
-## Flags
+## 命令行参数
 
-When running validators or non-validators, you can use the following flags. The data schemas for the output data are documented [here](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/l1-data-schemas).
+运行验证节点或非验证节点时，可以使用以下参数。输出数据的结构记录在[此处](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/l1-data-schemas)。
 
-- `--write-trades`: Streams trades to `~/hl/data/node_trades/hourly/{date}/{hour}`.
-- `--write-fills`: Streams fills in the API fills format to `~/hl/data/node_fills/hourly/{date}/{hour}`. Also streams TWAP statuses to `~/hl/data/node_twap_statuses/{date}/{hour}`. This overrides `--write-trades` if both are set. The `deployerFee` field is included for HIP-3 fills.
-- `--write-order-statuses`: Writes every L1 order status to `~/hl/data/node_order_statuses/hourly/{date}/{hour}`. Note that orders can be a substantial amount of data.
-- `--write-raw-book-diffs`: Writes every L1 order diff to `~/hl/data/node_raw_book_diffs/hourly/{date}/{hour}`. Note that raw book diffs can be a substantial amount of data.
-- `--write-hip3-oracle-updates`: Writes every HIP-3 deployer oracle update action to `~/hl/data/hip3_oracle_updates/hourly/{date}/{hour}`.
-- `--write-misc-events`: Writes miscellaneous event data to `~/hl/data/misc_events/hourly/{date}/{hour}`. See [docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data#miscellaneous-events) for more details.
-- `--write-system-and-core-writer-actions`: Writes CoreWriter and HyperCore to HyperEVM transfer data indexed by HyperEVM tx hash and a unique system nonce to `~/hl/data/system_and_core_writer_actions/hourly/{date}/{hour}`.
-- `--batch-by-block`: Writes the above files with one block per line instead of one event per line. The batched data schema is `{local_time, block_time, block_number, events}`, where `events` is a list.
-- `--stream-with-block-info`: Writes events as they are processed instead of once per block, but uses the same data schema as `--batch-by-block` to include block metadata.
-- `--replica-cmds-style`: Configures what is written to `~/hl/data/replica_cmds/{start_time}/{date}/{height}`.
-  Options:
-  - `actions` (default) – only actions
-  - `actions-and-responses` – both actions and responses
-  - `recent-actions` – only preserves the two latest height files
-- `--disable-output-file-buffering`: Flush each line immediately when writing output files. This reduces latency but leads to more disk IO operations.
-- `--serve-eth-rpc`: Enables the EVM RPC (see next section).
-- `--serve-info`: Enables local HTTP server to handle info requests (see next section).
+- `--write-trades`：将交易流式写入 `~/hl/data/node_trades/hourly/{date}/{hour}`。
+- `--write-fills`：以 API 成交数据格式将成交流式写入 `~/hl/data/node_fills/hourly/{date}/{hour}`，同时将 TWAP 状态流式写入 `~/hl/data/node_twap_statuses/{date}/{hour}`。如果同时设置此参数和 `--write-trades`，此参数会覆盖后者。HIP-3 成交记录中包含 `deployerFee` 字段。
+- `--write-order-statuses`：将每个 L1 订单状态写入 `~/hl/data/node_order_statuses/hourly/{date}/{hour}`。请注意，订单数据量可能非常大。
+- `--write-raw-book-diffs`：将每个 L1 原始订单簿变更写入 `~/hl/data/node_raw_book_diffs/hourly/{date}/{hour}`。请注意，原始订单簿变更的数据量可能非常大。
+- `--write-hip3-oracle-updates`：将每个 HIP-3 部署者预言机更新操作写入 `~/hl/data/hip3_oracle_updates/hourly/{date}/{hour}`。
+- `--write-misc-events`：将其他事件数据写入 `~/hl/data/misc_events/hourly/{date}/{hour}`。更多详情请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data#miscellaneous-events)。
+- `--write-system-and-core-writer-actions`：将 CoreWriter 以及 HyperCore 到 HyperEVM 的转账数据写入 `~/hl/data/system_and_core_writer_actions/hourly/{date}/{hour}`，数据以 HyperEVM 交易哈希和唯一系统 nonce 建立索引。
+- `--batch-by-block`：将上述文件改为每行写入一个区块，而不是每行写入一个事件。批量数据结构为 `{local_time, block_time, block_number, events}`，其中 `events` 是一个列表。
+- `--stream-with-block-info`：在处理事件时立即写入，而不是等待整个区块处理完成；使用与 `--batch-by-block` 相同的数据结构，以包含区块元数据。
+- `--replica-cmds-style`：配置写入 `~/hl/data/replica_cmds/{start_time}/{date}/{height}` 的内容。
+  可选值：
+  - `actions`（默认）— 仅写入操作
+  - `actions-and-responses` — 同时写入操作和响应
+  - `recent-actions` — 仅保留最新两个高度的文件
+- `--disable-output-file-buffering`：将每一行立即刷新到文件。这可以降低延迟，但会增加磁盘 I/O。
+- `--serve-eth-rpc`：启用 EVM RPC（参见下一节）。
+- `--serve-info`：启用本地 HTTP 服务器来处理 info 请求（参见下一节）。
 
-For example, to run a non-validator with all flags enabled:
+例如，使用所有参数运行非验证节点：
 
 ```bash
 ~/hl-visor run-non-validator --write-trades --write-order-statuses --serve-eth-rpc
 ```
 
-> **Note:** These flags work independently of the chain setting. Just ensure that your `~/visor.json` is configured for Testnet or Mainnet as needed.
+> **注意：** 这些参数与网络配置相互独立。只需确保 `~/visor.json` 已正确配置为 Testnet 或 Mainnet。
 
 ---
 
-## EVM and Info servers
+## EVM 和 Info 服务器
 
-Enable the EVM JSON-RPC by adding the `--serve-eth-rpc` flag:
+添加 `--serve-eth-rpc` 参数以启用 EVM JSON-RPC：
 
 ```bash
 ~/hl-visor run-non-validator --serve-eth-rpc
 ```
 
-Once running, you can send RPC requests. For example, to retrieve the latest block:
+服务器运行后便可发送 RPC 请求。例如，使用以下命令获取最新区块：
 
 ```bash
 curl -X POST --header 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"eth_getBlockByNumber","params":["latest",false],"id":1}' http://localhost:3001/evm
 ```
 
-Similarly, `--serve-info` enables a local server at `http://localhost:3001/info` to handle info requests with the API request/response format.
-See [docs](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint) for more details.
-Running a local info server can help with rate limits and reduces trust assumptions on external operators.
-Currently the local server only supports a subset of requests that are entirely a function of local state. In particular, historical time series queries and websockets are not currently supported. The `--write-*` flags on the node can be used for historical and streaming purposes.
+同样，`--serve-info` 会在 `http://localhost:3001/info` 启用本地服务器，以 API 请求/响应格式处理 info 请求。
+更多详情请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint)。
+运行本地 info 服务器有助于规避速率限制，并减少对外部运营方的信任假设。
+目前，本地服务器仅支持完全由本地状态决定的部分请求。尤其需要注意，目前不支持历史时间序列查询和 WebSocket。可以使用节点的 `--write-*` 参数来满足历史记录和流式处理需求。
 
-The currently supported info requests on the local server are
+本地 info 服务器目前支持以下请求：
 
 ```
     meta
@@ -206,269 +206,269 @@ The currently supported info requests on the local server are
     validatorL1Votes
     marginTable
     perpDexs
-    webData2 (does not compute assetCtxs, which do not depend on the user)
+    webData2（不计算与用户无关的 assetCtxs）
 ```
 
-The info server also supports requests that writes down large local snapshot data to a file. This can be a better way to get snapshot data if an info server is running, because it uses the latest state instead of an older snapshot file.
+info 服务器还支持将大型本地快照数据写入文件的请求。如果 info 服务器正在运行，使用该功能可以获得最新状态，通常比使用较旧的状态快照文件更合适。
 
-The info request format is:
+info 请求格式为：
 
 ```
     {"type": "fileSnapshot", "request": <SnapshotRequest>, "outPath": <string>, "includeHeightInOutput": <bool>}
 ```
 
-`<SnapshotRequest>` format is:
+`<SnapshotRequest>` 格式为：
 
 ```
     {"type": "referrerStates"}
     {"type": "l4Snapshots", "includeUsers": <bool>, "includeTriggerOrders": <bool>}
 ```
 
-Some info requests such as `l2Book` are not currently supported, as they are only indexed by a small number of assets and can be easily polled or subscribed to within the standard rate limits.
+目前不支持 `l2Book` 等部分 info 请求，因为它们只对少量资产建立索引，并且可以在标准速率限制内轻松轮询或订阅。
 
-To ensure that the server information is up to date, `exchangeStatus` can be pinged periodically to compare L1 and local timestamps. The server information can be ignored when the L1 timestamp returned is sufficiently stale.
+为确保服务器信息为最新状态，可以定期请求 `exchangeStatus`，比较 L1 时间戳与本地时间戳。如果返回的 L1 时间明显过旧，则应忽略服务器信息。
 
-> **This applies for both Testnet and Mainnet.**
+> **以上内容同时适用于 Testnet 和 Mainnet。**
 
 ---
 
-## Delegation
+## 委托
 
-The native token on Testnet is **HYPE** with token address:
+Testnet 的原生代币是 **HYPE**，其代币地址为：
 
 ```
 0x7317beb7cceed72ef0b346074cc8e7ab
 ```
 
-**Delegation Process (applies to both chains):**
+**委托流程（同时适用于两个网络）：**
 
-1. **Staking Deposit:**
-   Transfer tokens from your spot balance into the staking balance:
-   - **Testnet:**
+1. **质押存入：**
+   将代币从现货余额转入质押余额：
+   - **Testnet：**
      ```bash
      ./hl-node --chain Testnet --key <delegator-wallet-key> staking-deposit <wei>
      ```
-   - **Mainnet:**
+   - **Mainnet：**
      ```bash
      ./hl-node --chain Mainnet --key <delegator-wallet-key> staking-deposit <wei>
      ```
 
-2. **Delegate Tokens:**
-   Delegate tokens to a validator:
-   - **Testnet:**
+2. **委托代币：**
+   将代币委托给验证者：
+   - **Testnet：**
      ```bash
      ./hl-node --chain Testnet --key <delegator-wallet-key> delegate <validator-address> <amount-in-wei>
      ```
-   - **Mainnet:**
+   - **Mainnet：**
      ```bash
      ./hl-node --chain Mainnet --key <delegator-wallet-key> delegate <validator-address> <amount-in-wei>
      ```
 
-   Optionally, add `--undelegate` to undelegate from the validator.
+   可以添加 `--undelegate` 参数来取消委托。
 
-3. **View Delegations:**
-   - **Testnet:**
+3. **查看委托：**
+   - **Testnet：**
      ```bash
      curl -X POST --header "Content-Type: application/json" --data '{ "type": "delegations", "user": <delegator-address>}' https://api.hyperliquid-testnet.xyz/info
      ```
-   - **Mainnet:**
-     Use the corresponding API endpoint for mainnet (if available).
+   - **Mainnet：**
+     使用对应的 Mainnet API 端点（如可用）。
 
-4. **Staking Withdrawal:**
-   Initiate a staking withdrawal (subject to a 5-minute unbonding period):
-   - **Testnet:**
+4. **提取质押：**
+   发起质押提取（需等待 5 分钟解绑期）：
+   - **Testnet：**
      ```bash
      ./hl-node --chain Testnet --key <delegator-wallet-key> staking-withdrawal <wei>
      ```
-   - **Mainnet:**
+   - **Mainnet：**
      ```bash
      ./hl-node --chain Mainnet --key <delegator-wallet-key> staking-withdrawal <wei>
      ```
 
-   The withdrawal will reflect in the exchange balance automatically once the unbonding period ends.
+   解绑期结束后，提取的资金会自动计入交易所余额。
 
 ---
 
-## Running a Validating Node
+## 运行验证节点
 
-_Note: The non-validating node setup above is a prerequisite for running a validating node._
+_注意：运行验证节点前，必须先完成上述非验证节点设置。_
 
-### Generate Config
+### 生成配置
 
-Generate two wallets:
+生成两个钱包：
 
-- **Validator wallet:** Holds funds and receives delegation rewards (cold wallet).
-- **Signer wallet:** Used solely for signing consensus messages (hot wallet).
+- **验证者钱包：** 持有资金并接收委托奖励（冷钱包）。
+- **签名者钱包：** 仅用于签署共识消息（热钱包）。
 
-They can be the same wallet for simplicity.
+为简化配置，两个钱包也可以使用同一个地址。
 
-Create a config file for the signer wallet:
+为签名者钱包创建配置文件：
 
 ```bash
 echo '{"key": "<signer-key>"}' > ~/hl/hyperliquid_data/node_config.json
 ```
 
-Keep both `<signer-key>` and `<validator-key>` secure.
+请妥善保管 `<signer-key>` 和 `<validator-key>`。
 
-### Ensure Validator User Exists
+### 确保验证者用户存在
 
-Both the signer and validator addresses must have a non-zero perps USDC balance to be able to send signed actions. Print the addresses:
+签名者地址和验证者地址都必须拥有非零的永续合约 USDC 余额，才能发送签名操作。使用以下命令输出地址：
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   ~/hl-node --chain Testnet --key <signer-key> print-address
   ~/hl-node --chain Testnet --key <validator-key> print-address
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   ~/hl-node --chain Mainnet --key <signer-key> print-address
   ~/hl-node --chain Mainnet --key <validator-key> print-address
   ```
 
-### Join Network
+### 加入网络
 
-The validator set on Testnet is entirely permissionless.
+Testnet 的验证者集合完全无需许可。
 
-- **Register and Self-Delegate:**
+- **注册并自我委托：**
 
-  On **Testnet** (self-delegate 10_000, i.e. 1000000000000 wei):
+  在 **Testnet** 上（自我委托 10,000，即 1000000000000 wei）：
 
   ```bash
   ~/hl-node --chain Testnet --key <validator-key> send-signed-action '{"type": "CValidatorAction", "register": {"profile": {"node_ip": {"Ip": "1.2.3.4"}, "signer": "<signer-address>", "name": "...", "description": "..." }, "initial_wei": 1000000000000}}'
   ```
 
-  On **Mainnet**:
+  在 **Mainnet** 上：
 
   ```bash
   ~/hl-node --chain Mainnet --key <validator-key> send-signed-action '{"type": "CValidatorAction", "register": {"profile": {"node_ip": {"Ip": "1.2.3.4"}, "signer": "<signer-address>", "name": "...", "description": "..." }, "initial_wei": 1000000000000}}'
   ```
 
-Make sure ports 4000-4010 are open to other validators. (Currently, only ports 4001-4006 are used, but additional ports in this range may be used in the future.) Either open the ports publicly or configure your firewall to allow validators (which can be found in `c_staking` in the state snapshots). Note that the validator set and IPs are dynamic.
+请确保向其他验证者开放端口 4000-4010。目前只使用 4001-4006，但将来可能会使用该范围内的其他端口。请向公网开放这些端口，或者配置防火墙以允许验证者访问；验证者可在状态快照的 `c_staking` 中找到。请注意，验证者集合和 IP 地址都是动态的。
 
-### Run the Validator
+### 运行验证节点
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   curl https://binaries.hyperliquid-testnet.xyz/Testnet/hl-visor > hl-visor && ./hl-visor run-validator
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   curl https://binaries.hyperliquid.xyz/Mainnet/hl-visor > hl-visor && ./hl-visor run-validator
   ```
 
-> **Debugging Tip:** To see stderr immediately and disable restarts, run:
+> **调试提示：** 如需立即查看 stderr 并禁用自动重启，请运行：
 >
-> - **Testnet:**
+> - **Testnet：**
 >   ```bash
 >   ./hl-node --chain Testnet run-validator
 >   ```
-> - **Mainnet:**
+> - **Mainnet：**
 >   ```bash
 >   ./hl-node --chain Mainnet run-validator
 >   ```
 
-For faster bootstrapping, use a known reliable peer. `reserved_peer_ips` can be set by the peer to always allow incoming connections from specific IPs.
+如需加快启动速度，请使用已知且可靠的对等节点。对等节点可以设置 `reserved_peer_ips`，以始终允许指定 IP 连接。
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   echo '{ "root_node_ips": [{"Ip": "1.2.3.4"}], "try_new_peers": false, "chain": "Testnet", "reserved_peer_ips": [] }' > ~/override_gossip_config.json
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   echo '{ "root_node_ips": [{"Ip": "1.2.3.4"}], "try_new_peers": false, "chain": "Mainnet", "reserved_peer_ips": ["5.6.7.8"] }' > ~/override_gossip_config.json
   ```
 
-### Begin Validating
+### 开始参与验证
 
-When first registered or after changing your IP, the validator is automatically jailed (i.e. it does not participate in consensus initially). Once you see the expected outputs streaming to:
+首次注册或更改 IP 后，验证者会自动进入 jailed 状态，即最初不会参与共识。当看到预期输出流式写入以下路径后：
 
 ```
 ~/hl/data/node_logs/consensus/hourly/{date}/{hour}
 ```
 
-send the following action to begin participating in consensus:
+发送以下操作以开始参与共识：
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   ~/hl-node --chain Testnet --key <signer-key> send-signed-action '{"type": "CSignerAction", "unjailSelf": null}'
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   ~/hl-node --chain Mainnet --key <signer-key> send-signed-action '{"type": "CSignerAction", "unjailSelf": null}'
   ```
 
-To exit consensus (i.e. “self jail”) and wait for the validator to leave the active set before shutting down:
+如需退出共识，即执行“自我监禁”，请发送以下操作，并等待验证者退出活跃集合后再关闭节点：
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   ~/hl-node --chain Testnet --key <signer-key> send-signed-action '{"type": "CSignerAction", "jailSelf": null}'
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   ~/hl-node --chain Mainnet --key <signer-key> send-signed-action '{"type": "CSignerAction", "jailSelf": null}'
   ```
 
-### Jailing
+### 监禁机制
 
-Performance and uptime are critical for the mainnet L1. To achieve this, a key feature of HyperBFT consensus is "jailing." When a validator is jailed, it can still participate in the consensus network by forwarding messages to peers, but does not vote on or propose blocks. To avoid jailing, it is recommended to achieve 200ms two-way latency to at least one‑third of validators by stake.
+性能和在线率对于 Mainnet L1 至关重要。为此，HyperBFT 共识采用了一项关键机制：监禁（jailing）。验证者被监禁后仍可通过向对等节点转发消息来参与共识网络，但不会投票或提议区块。为避免被监禁，建议与按质押权重计算至少三分之一的验证者之间保持不超过 200 毫秒的双向延迟。
 
-Once jailed, a validator can only be unjailed through the `unjailSelf` action (which will succeed only after the L1 time exceeds the "jailed until" time). Self‑jailing does not extend the jailing duration.
+验证者被监禁后，只能通过 `unjailSelf` 操作解除监禁；该操作只有在 L1 时间超过“jailed until”时间后才会成功。自我监禁不会延长监禁期限。
 
-If a validator repeatedly gets jailed, check stdout for signs of crashing or other unusual logs. Also, logs in `~/hl/data/node_logs/status/` may help diagnose latency or connectivity issues.
+如果验证者反复被监禁，请检查 stdout 是否有崩溃迹象或其他异常日志。`~/hl/data/node_logs/status/` 中的日志也可能有助于诊断延迟或连接问题。
 
-### Publish Aligned Quote Asset Rate
+### 发布锚定报价资产利率
 
-To support [aligned quote assets](https://hyperliquid.gitbook.io/hyperliquid-docs/hypercore/aligned-quote-assets) validators run [`aqa-publisher`](https://github.com/native-markets/aqa-publisher). This binary is a reference implementation of aligned quote asset rate publishing. Votes are published by active validators once per day at 22:00 UTC via [`validatorL1Stream`](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#validator-vote-on-risk-free-rate-for-aligned-quote-asset) action. Validators should publish this rate using a dedicated agent key, run on a separate machine from the validating node.
+为支持[锚定报价资产](https://hyperliquid.gitbook.io/hyperliquid-docs/hypercore/aligned-quote-assets)，验证者需运行 [`aqa-publisher`](https://github.com/native-markets/aqa-publisher)。该二进制程序是发布锚定报价资产利率的参考实现。活跃验证者每天在 UTC 时间 22:00 通过 [`validatorL1Stream`](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#validator-vote-on-risk-free-rate-for-aligned-quote-asset) 操作发布一次投票。验证者应使用专用代理密钥发布该利率，并在验证节点之外的另一台机器上运行。
 
 ```bash
-# Clone reference implementation
+# 克隆参考实现
 git clone https://github.com/native-markets/aqa-publisher
 
-# Populate validator wallet and select network
+# 填写验证者钱包并选择网络
 cd aqa-publisher && cp .env.example .env && vim .env
 
-# Schedule for background execution via Docker
-docker build -t aqa-publisher .   # Build image
-docker-compose up -d              # Run service
-docker-compose logs -f            # View logs
+# 通过 Docker 安排后台运行
+docker build -t aqa-publisher .   # 构建镜像
+docker-compose up -d              # 运行服务
+docker-compose logs -f            # 查看日志
 ```
 
-### Alerting
+### 告警
 
-It is recommended that validators set up an alerting system to maintain optimal uptime.
+建议验证者设置告警系统，以保持最佳在线率。
 
-- **Testnet Example (Slack Alerts):**
+- **Testnet 示例（Slack 告警）：**
   ```bash
   echo '{"testnet_slack_channel": "C000...", "slack_key": "Bearer xoxb-..."}' > ~/hl/api_secrets.json
   ```
-  Test the Slack alert configuration:
+  测试 Slack 告警配置：
   ```bash
   ~/hl-node --chain Testnet send-slack-alert "hello hyperliquid"
   ```
 
-For **Mainnet**, use a similar configuration (with keys/channels specific to Mainnet if needed).
+对于 **Mainnet**，请使用类似配置；如有需要，请使用 Mainnet 专用的密钥和频道。
 
-### Sentry nodes
+### 哨兵节点
 
-Validators should dedicate most of their machine's resources to run consensus instead of serving many non-validators or running expensive local servers.
-A validator may connect up to two non-validator peers by specifying their IPs as `"sentry_ips": ["1.2.3.4", "5.6.7.8"]` in ~/hl/hyperliquid_data/node_config.json.
-Sentry nodes should be run by the validator themselves, and can be used as public root peers, API servers, EVM RPCs, etc.
+验证者应将机器的大部分资源用于运行共识，而不是为大量非验证节点提供服务或运行开销较高的本地服务器。
+验证者可以在 `~/hl/hyperliquid_data/node_config.json` 中指定对等节点 IP，例如 `"sentry_ips": ["1.2.3.4", "5.6.7.8"]`，最多连接两个非验证节点。
+哨兵节点应由验证者自行运行，可以用作公共根对等节点、API 服务器、EVM RPC 等。
 
 ---
 
-## Logs
+## 日志
 
-The directory `node_logs/consensus` contains most messages sent and received by the consensus algorithm, which is often useful for debugging.
+`node_logs/consensus` 目录包含共识算法发送和接收的大部分消息，通常可用于调试。
 
-For example, to check whether Vote messages were sent to validator `0x5ac9...` around `2024-12-10T09:25`, you can run:
+例如，如需检查 `2024-12-10T09:25` 左右是否向验证者 `0x5ac9...` 发送了 Vote 消息，可以运行：
 
 ```bash
 grep destination...0x5ac9 ~/hl/data/node_logs/consensus/hourly/20241210/9 | grep T09:25 | grep Vote
 ```
 
-Validators with issues may experience timeouts on rounds when they do not propose a block. Searching for `suspect` in the consensus logs can help pinpoint the cause, which is often correlated with jailing.
+出现问题的验证者可能会在自己没有提议区块的轮次遇到超时。在共识日志中搜索 `suspect` 有助于确定原因，而该问题通常与被监禁有关。
 
-Crash logs from the child process are written to:
+子进程的崩溃日志写入：
 
 ```
 ~/hl/data/visor_child_stderr/{date}/{node_binary_index}
@@ -476,87 +476,87 @@ Crash logs from the child process are written to:
 
 ---
 
-## Validator Endpoints
+## 验证者端点
 
-To view current validator information:
+查看当前验证者信息：
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   curl -X POST --header "Content-Type: application/json" --data '{ "type": "validatorSummaries"}' https://api.hyperliquid-testnet.xyz/info
   ```
-- **Mainnet:**
-  Use the corresponding Mainnet endpoint if available.
+- **Mainnet：**
+  使用对应的 Mainnet 端点（如可用）。
 
-To change your validator profile (for example, updating your IP address):
+更改验证者资料（例如更新 IP 地址）：
 
-- **Testnet:**
+- **Testnet：**
   ```bash
   ~/hl-node --chain Testnet --key <validator-key> send-signed-action '{"type": "CValidatorAction", "changeProfile": {"node_ip": {"Ip": "1.2.3.4"}, "name": "..."}}'
   ```
-- **Mainnet:**
+- **Mainnet：**
   ```bash
   ~/hl-node --chain Mainnet --key <validator-key> send-signed-action '{"type": "CValidatorAction", "changeProfile": {"node_ip": {"Ip": "1.2.3.4"}, "name": "..."}}'
   ```
 
-Other validator profile options include:
+其他验证者资料选项包括：
 
-- `disable_delegations`: Disables delegations when set to true.
-- `commission_bps`: Sets the percentage of staking rewards the validator takes before the remainder is distributed proportionally to stake delegated (defaults to 10000, meaning all rewards go to the validator, and is not allowed to increase).
-- `signer`: Allows the validator to set a hot address for signing consensus messages.
+- `disable_delegations`：设为 true 时禁止委托。
+- `commission_bps`：设置验证者在剩余质押奖励按委托质押比例分配前收取的奖励比例。默认值为 10000，表示所有奖励均归验证者所有；该值不允许提高。
+- `signer`：允许验证者设置一个用于签署共识消息的热地址。
 
 ---
 
-## Mainnet Non-Validator Seed Peers
+## Mainnet 非验证节点种子对等节点
 
-To run a non-validator on Mainnet, there must be at least one IP address in `~/override_gossip_config.json`.
+如需在 Mainnet 上运行非验证节点，`~/override_gossip_config.json` 中必须至少包含一个 IP 地址。
 
-A list of recently available peers can be queried via the API:
+可以通过 API 查询近期可用的对等节点列表：
 
 ```bash
 curl -X POST --header "Content-Type: application/json" --data '{ "type": "gossipRootIps" }' https://api.hyperliquid.xyz/info
 ```
 
-The validator community also runs several independent root peers for non-validators to connect to on Mainnet.
+验证者社区还运行了多个独立的根对等节点，供 Mainnet 非验证节点连接。
 
-| Operator                      | Root IP         | Location       |
-| ----------------------------- | --------------- | -------------- |
-| ASXN                          | 64.31.48.111    | Japan          |
-| ASXN                          | 64.31.51.137    | Japan          |
-| B-Harvest                     | 180.189.55.18   | South Korea    |
-| B-Harvest                     | 180.189.55.19   | South Korea    |
-| Nansen x HypurrCollective     | 72.46.86.185    | Japan          |
-| Nansen x HypurrCollective     | 72.46.86.159    | Japan          |
-| Hypurrscan                    | 13.230.78.76    | Japan          |
-| Hypurrscan                    | 52.195.133.97   | Japan          |
-| Infinite Field                | 52.68.71.160    | Japan          |
-| Infinite Field                | 13.114.116.44   | Japan          |
-| LiquidSpirit x Rekt Gang      | 79.127.159.173  | Japan          |
-| LiquidSpirit x Rekt Gang      | 199.254.199.194 | Japan          |
-| Imperator.co                  | 23.81.40.69     | Japan          |
-| Imperator.co                  | 212.95.58.62    | Germany        |
-| Enigma                        | 109.123.230.189 | Japan          |
-| TMNT                          | 31.223.196.172  | Japan          |
-| TMNT                          | 31.223.196.238  | Japan          |
-| ValiDAO                       | 72.46.87.141    | Singapore      |
-| Hyperbeat x P2P.org x Hypio   | 199.254.199.12  | Japan          |
-| Luganodes                     | 35.74.132.113   | Japan          |
-| Luganodes                     | 35.79.2.229     | Japan          |
-| HypurrCorea: SKYGG x DeSpread | 23.81.41.3      | Japan          |
-| HypurrCorea: SKYGG x DeSpread | 15.235.231.247  | Singapore      |
-| Purrposeful x HyBridge x PiP  | 199.254.199.48  | Japan          |
-| Purrposeful x HyBridge x PiP  | 64.34.83.57     | Japan          |
+| 运营方                        | 根节点 IP       | 地点 |
+| ----------------------------- | --------------- | ---- |
+| ASXN                          | 64.31.48.111    | 日本 |
+| ASXN                          | 64.31.51.137    | 日本 |
+| B-Harvest                     | 180.189.55.18   | 韩国 |
+| B-Harvest                     | 180.189.55.19   | 韩国 |
+| Nansen x HypurrCollective     | 72.46.86.185    | 日本 |
+| Nansen x HypurrCollective     | 72.46.86.159    | 日本 |
+| Hypurrscan                    | 13.230.78.76    | 日本 |
+| Hypurrscan                    | 52.195.133.97   | 日本 |
+| Infinite Field                | 52.68.71.160    | 日本 |
+| Infinite Field                | 13.114.116.44   | 日本 |
+| LiquidSpirit x Rekt Gang      | 79.127.159.173  | 日本 |
+| LiquidSpirit x Rekt Gang      | 199.254.199.194 | 日本 |
+| Imperator.co                  | 23.81.40.69     | 日本 |
+| Imperator.co                  | 212.95.58.62    | 德国 |
+| Enigma                        | 109.123.230.189 | 日本 |
+| TMNT                          | 31.223.196.172  | 日本 |
+| TMNT                          | 31.223.196.238  | 日本 |
+| ValiDAO                       | 72.46.87.141    | 新加坡 |
+| Hyperbeat x P2P.org x Hypio   | 199.254.199.12  | 日本 |
+| Luganodes                     | 35.74.132.113   | 日本 |
+| Luganodes                     | 35.79.2.229     | 日本 |
+| HypurrCorea: SKYGG x DeSpread | 23.81.41.3      | 日本 |
+| HypurrCorea: SKYGG x DeSpread | 15.235.231.247  | 新加坡 |
+| Purrposeful x HyBridge x PiP  | 199.254.199.48  | 日本 |
+| Purrposeful x HyBridge x PiP  | 64.34.83.57     | 日本 |
 
 ---
 
-## Streaming mempool transactions
+## 流式传输内存池交易
 
-Latency sensitive users can set `split_client_blocks: true` in `~/override_gossip_config.json` to stream uncommitted mempool transactions to `~/hl/data/mempool_txs/{date}`. These transactions are eagerly broadcasted by nodes before they are committed, so the file does not contain responses. To record this data, all peers between the node and the validating network must have `split_client_blocks` enabled. On a future network upgrade, this setting may be enabled for all nodes without the configuration option.
+对延迟敏感的用户可以在 `~/override_gossip_config.json` 中设置 `split_client_blocks: true`，将尚未提交的内存池交易流式写入 `~/hl/data/mempool_txs/{date}`。这些交易会在节点提交前立即广播，因此该文件不包含响应。如需记录此类数据，节点与验证网络之间的所有对等节点都必须启用 `split_client_blocks`。未来网络升级后，可能会为所有节点启用此设置，而无需配置该选项。
 
-By default, mempool transactions are streamed in random order to peers. Nodes can set `{"enabled": true}` in `~/hl/file_mod_time_tracker/node_gossip_priority_config.json` to respect the onchain gossip auction priority ordering.
+默认情况下，内存池交易会以随机顺序流式发送给对等节点。节点可以在 `~/hl/file_mod_time_tracker/node_gossip_priority_config.json` 中设置 `{"enabled": true}`，以遵循链上 gossip 拍卖的优先级顺序。
 
-## Troubleshooting
+## 故障排除
 
-Crash logs from the child process are written to:
+子进程的崩溃日志写入：
 
 ```
 ~/hl/data/visor_child_stderr/{date}/{node_binary_index}
