@@ -1,3 +1,6 @@
 /data/
 /hyperliquid_data/
 /hyperliquid_data.pre-bind-*/
+/peer_latency/results/
+__pycache__/
+*.py[cod]

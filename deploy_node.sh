@@ -7,6 +7,7 @@ readonly GOSSIP_CONFIG_PATH="${WORKSPACE_DIR}/override_gossip_config.json"
 readonly COMPOSE_FILE="${WORKSPACE_DIR}/node/docker-compose.yml"
 readonly DEPLOY_LOCK_FILE="/tmp/hyperliquid-node-deploy.lock"
 readonly SEED_COUNT=3
+readonly RESERVED_PEER_IP="18.177.48.91"
 readonly READY_TIMEOUT_SECONDS=600
 readonly ORDERBOOK_STABLE_SECONDS=60
 
@@ -33,18 +34,29 @@ if ! flock -n 9; then
 fi
 
 temporary_config=$(mktemp "${WORKSPACE_DIR}/.override_gossip_config.XXXXXX")
+temporary_merged_config=$(mktemp "${WORKSPACE_DIR}/.override_gossip_config.merged.XXXXXX")
 cleanup() {
-    rm -f -- "$temporary_config"
+    rm -f -- "$temporary_config" "$temporary_merged_config"
 }
 trap cleanup EXIT
 
 log "Selecting the ${SEED_COUNT} lowest-scoring Mainnet root nodes"
 "$SELECTOR_PATH" -n "$SEED_COUNT" -o "$temporary_config"
 
-if ! jq -e --argjson expected "$SEED_COUNT" '
+log "Ensuring reserved peer ${RESERVED_PEER_IP} is retained"
+jq --arg reserved "$RESERVED_PEER_IP" '
+    .reserved_peer_ips = ((.reserved_peer_ips // []) + [$reserved] | unique)
+' "$temporary_config" >"$temporary_merged_config"
+mv -f -- "$temporary_merged_config" "$temporary_config"
+
+if ! jq -e \
+    --argjson expected "$SEED_COUNT" \
+    --arg reserved "$RESERVED_PEER_IP" '
     .chain == "Mainnet"
     and .try_new_peers == true
     and (.reserved_peer_ips | type == "array")
+    and (.reserved_peer_ips | index($reserved) != null)
+    and (.reserved_peer_ips | all(.[]; type == "string" and length > 0))
     and (
         .root_node_ips
         | type == "array"
@@ -71,12 +83,12 @@ if ! docker info >/dev/null 2>&1; then
     fi
 fi
 
-log "Building and deploying node, orderbook, and pruner"
+log "Building and deploying node, orderbook, pruner, and peer recorder"
 "${docker_command[@]}" compose -f "$COMPOSE_FILE" up \
     -d \
     --build \
     --force-recreate \
-    node orderbook pruner
+    node orderbook pruner peer-recorder
 
 log "Waiting for the node info API"
 ready_deadline=$((SECONDS + READY_TIMEOUT_SECONDS))

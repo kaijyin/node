@@ -11,6 +11,7 @@ PING_COUNT=10
 GOSSIP_PORT=4001
 TOP_N=3
 OUTPUT_FILE=""
+RESERVED_PEER_IP="18.177.48.91"
 
 usage() {
     echo "Usage: $0 [-n top_n] [-c ping_count] [-o output_file]"
@@ -160,7 +161,7 @@ done <<< "$BEST"
 # Build JSON
 IP_JSON=$(printf ',{"Ip": "%s"}' "${BEST_IPS[@]}")
 IP_JSON="[${IP_JSON:1}]"
-CONFIG="{\"root_node_ips\": $IP_JSON, \"try_new_peers\": true, \"chain\": \"Mainnet\", \"reserved_peer_ips\": []}"
+CONFIG="{\"root_node_ips\": $IP_JSON, \"try_new_peers\": true, \"chain\": \"Mainnet\", \"reserved_peer_ips\": [\"$RESERVED_PEER_IP\"]}"
 
 echo ""
 echo "=== Generated config ==="

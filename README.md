@@ -90,6 +90,26 @@ visor 二进制程序负责启动和管理子节点进程。
 
 节点会将数据写入 `~/hl/data`。在默认配置下，网络每天会产生约 100 GB 日志，因此建议归档或删除旧文件。
 
+### Live ABCI peer 记录
+
+Compose 中的 `peer-recorder` sidecar 会读取 node 容器的 `json-file` 日志，并将
+每次成功的 live ABCI peer 连接（`send_abci=false`）绑定到连接后第一条
+`node_fast_block_times` 记录。结果按 UTC 日期追加到：
+
+```
+~/hl/data/node_abci_peer_sessions/YYYYMMDD
+```
+
+每行是一个 JSON session，主要字段为 `peer_ip`、`connected_at_ns`、
+`first_height` 和 `first_begin_block_wall_time`。从该 `first_height` 到下一条
+session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使用的
+`send_abci=true` peer 不会写入。recorder 只读原始
+`node_fast_block_times`，不会向其中增加或改写字段。
+
+如需自动重复部署、只测试不同 peer，并在达到 `node_ingress <= 500ms` 的
+连续稳态后为每个 peer 采集 1 小时分布，见
+[`peer_latency/README.md`](peer_latency/README.md)。
+
 有关示例及所有可写入数据类型的更多信息，请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data)。
 
 - **交易区块：**

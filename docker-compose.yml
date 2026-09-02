@@ -54,11 +54,11 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      NODE_FILLS_RETENTION_MINUTES: ${NODE_FILLS_RETENTION_MINUTES:-2880}
-      NODE_TWAP_RETENTION_MINUTES: ${NODE_TWAP_RETENTION_MINUTES:-360}
-      NODE_ORDER_STATUS_RETENTION_MINUTES: ${NODE_ORDER_STATUS_RETENTION_MINUTES:-120}
-      NODE_BOOK_DIFF_RETENTION_MINUTES: ${NODE_BOOK_DIFF_RETENTION_MINUTES:-120}
-      NODE_REPLICA_RETENTION_MINUTES: ${NODE_REPLICA_RETENTION_MINUTES:-2880}
+      NODE_FILLS_RETENTION_MINUTES: ${NODE_FILLS_RETENTION_MINUTES:-1440}
+      NODE_TWAP_RETENTION_MINUTES: ${NODE_TWAP_RETENTION_MINUTES:-1440}
+      NODE_ORDER_STATUS_RETENTION_MINUTES: ${NODE_ORDER_STATUS_RETENTION_MINUTES:-1440}
+      NODE_BOOK_DIFF_RETENTION_MINUTES: ${NODE_BOOK_DIFF_RETENTION_MINUTES:-1440}
+      NODE_REPLICA_RETENTION_MINUTES: ${NODE_REPLICA_RETENTION_MINUTES:-1440}
       NODE_ABCI_RETENTION_MINUTES: ${NODE_ABCI_RETENTION_MINUTES:-120}
     depends_on:
       node:
@@ -69,6 +69,58 @@ services:
         target: /home/hluser/hl/data
         bind:
           create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+  peer-recorder:
+    build:
+      context: ./peer_recorder
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      # Required only to keep session files owned like the node data (uid 10000)
+      # while the process runs as root to read root-owned Docker json logs.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      COMPOSE_PROJECT: hyperliquid-mainnet
+      NODE_SERVICE: node
+      POLL_SECONDS: "0.5"
+      OUTPUT_UID: "10000"
+      OUTPUT_GID: "10000"
+    depends_on:
+      node:
+        condition: service_started
+    volumes:
+      # Read Docker json-file logs directly.  This is narrower than granting
+      # the recorder access to the Docker daemon socket.
+      - type: bind
+        source: /var/lib/docker/containers
+        target: /docker-containers
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}/node_fast_block_times
+        target: /fast-block-times
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}/node_abci_peer_sessions
+        target: /peer-sessions
+        bind:
+          create_host_path: true
     logging:
       driver: json-file
       options:
@@ -93,6 +145,11 @@ services:
       - "8000"
       - --websocket-compression-level
       - "1"
+      - --disable-websocket-compression
+      - --io-threads
+      - "4"
+      - --broadcast-capacity
+      - "1024"
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full
       - --coins
