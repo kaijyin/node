@@ -1,3 +1,13 @@
+FROM ubuntu:24.04 AS block-mirror-builder
+
+RUN apt-get update -y \
+    && apt-get install -y build-essential \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build/fast_path
+COPY fast_path/block_ring_protocol.h fast_path/hl_node_block_mirror.c fast_path/Makefile ./
+RUN make libhl_node_block_mirror.so
+
 FROM ubuntu:24.04
 
 ARG USERNAME=hluser
@@ -16,6 +26,12 @@ RUN groupadd --gid $USER_GID $USERNAME \
     && apt-get update -y && apt-get install -y curl gnupg \
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /home/$USERNAME/hl/data && chown -R $USERNAME:$USERNAME /home/$USERNAME/hl
+
+# Dormant unless LD_PRELOAD is explicitly set. The opt-in compose override
+# enables it only for a planned fast-path deployment.
+COPY --from=block-mirror-builder \
+    /build/fast_path/libhl_node_block_mirror.so \
+    /usr/local/lib/libhl_node_block_mirror.so
 
 USER $USERNAME
 WORKDIR /home/$USERNAME

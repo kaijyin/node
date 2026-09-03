@@ -1,0 +1,15 @@
+[Unit]
+Description=Hyperliquid block-ring shadow file relay (validation only)
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ec2-user/hl
+Environment=PYTHONUNBUFFERED=1
+Environment=HL_BLOCK_RING_PERMISSIONS=0666
+ExecStart=/usr/bin/python3 /home/ec2-user/hl/node/fast_path/shadow_file_relay.py --data-dir /home/ec2-user/hl/node/data --library /home/ec2-user/hl/node/fast_path/libhl_node_block_mirror.so --ring /dev/shm/hl-block-ring-shadow --capacity 268435456
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

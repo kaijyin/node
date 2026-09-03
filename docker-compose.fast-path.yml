@@ -1,0 +1,33 @@
+# Opt-in production fast path. Apply only during a planned node restart:
+# docker compose -f docker-compose.yml -f docker-compose.fast-path.yml up -d --build
+services:
+  node:
+    shm_size: 512m
+    environment:
+      LD_PRELOAD: /usr/local/lib/libhl_node_block_mirror.so
+      HL_BLOCK_RING_PROCESS: hl-node
+      HL_BLOCK_RING_PATH: /dev/shm/hl-node-block-ring
+      HL_BLOCK_RING_CAPACITY_BYTES: "268435456"
+      HL_BLOCK_RING_PERMISSIONS: "0660"
+
+  orderbook:
+    ipc: service:node
+    command:
+      - --address
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --websocket-compression-level
+      - "1"
+      - --disable-websocket-compression
+      - --io-threads
+      - "4"
+      - --broadcast-capacity
+      - "1024"
+      - --streams
+      - l2Book,l4Book,triggerOrders,twapOrders,l4_full
+      - --coins
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,LINK,SUI,XMR,kPEPE,AAVE,BNB,xyz:CL,xyz:SILVER,xyz:SKHX,xyz:SNDK,xyz:NVDA
+      - --disable-periodic-snapshot-validation
+      - --shared-memory-path
+      - /dev/shm/hl-node-block-ring
