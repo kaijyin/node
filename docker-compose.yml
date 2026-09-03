@@ -8,6 +8,13 @@ services:
         CHAIN: Mainnet
         HL_VISOR_URL: https://binaries.hyperliquid.xyz/Mainnet/hl-visor
         HL_VISOR_ASC_URL: https://binaries.hyperliquid.xyz/Mainnet/hl-visor.asc
+    # hl-visor launches hl-node as a child. A tiny init plus a neutrally named
+    # wrapper reliably reap processes without putting "hl-visor" in PID 1's
+    # command line (the binary treats that as a duplicate instance).
+    init: true
+    entrypoint:
+      - /bin/bash
+      - /home/hluser/node_entrypoint.sh
     restart: unless-stopped
     command:
       - --replica-cmds-style
@@ -38,6 +45,12 @@ services:
       - type: bind
         source: ${HL_GOSSIP_CONFIG:-/home/ec2-user/hl/override_gossip_config.json}
         target: /home/hluser/override_gossip_config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /home/ec2-user/hl/node/node_entrypoint.sh
+        target: /home/hluser/node_entrypoint.sh
         read_only: true
         bind:
           create_host_path: false

@@ -12,10 +12,13 @@ if MODULE_DIR not in sys.path:
 from run_peer_latency_experiment import (
     DateJsonlTail,
     ExperimentConfig,
+    ExperimentError,
     ExperimentRunner,
     FastBlock,
     RunJournal,
     StabilityGate,
+    build_parser,
+    config_from_args,
     parse_utc_ns,
     summarize_ingress,
 )
@@ -82,6 +85,25 @@ class DistributionTest(unittest.TestCase):
         self.assertEqual(result["max_ms"], 1000)
         self.assertEqual(result["over_stability_threshold_count"], 1)
         self.assertEqual(result["over_stability_threshold_percent"], 25)
+
+
+class FormalConfigurationTest(unittest.TestCase):
+    def test_defaults_are_twenty_peers_and_fifteen_minutes(self):
+        config = config_from_args(build_parser().parse_args([]))
+        self.assertEqual(config.target_peers, 20)
+        self.assertEqual(config.sample_seconds, 900)
+        self.assertEqual(config.stability_threshold_ms, 500)
+        self.assertEqual(config.stability_seconds, 60)
+        self.assertEqual(config.stability_min_samples, 30)
+
+    def test_short_formal_run_is_rejected(self):
+        args = build_parser().parse_args(["--target-peers", "19"])
+        with self.assertRaisesRegex(ExperimentError, "target-peers"):
+            config_from_args(args)
+
+        args = build_parser().parse_args(["--sample-seconds", "899"])
+        with self.assertRaisesRegex(ExperimentError, "sample-seconds"):
+            config_from_args(args)
 
 
 class DateJsonlTailTest(unittest.TestCase):

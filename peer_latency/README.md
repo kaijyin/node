@@ -1,25 +1,86 @@
 # Node peer latency 自动实验
 
+## 正常节点自动 peer 管理
+
+`peer_guard.py` 已接入正常的 `deploy_node.sh`，与下面的批量探索实验互相独立。
+默认策略如下：
+
+1. `reserved_peer_ips` 中的 peer 在部署时直接放行。
+2. `analysis/summaries/run_*/summary.json` 中出现过、但未加入 reserved 的 peer
+   是固定拒绝集，部署时直接关闭该 peer 的 outbound TCP/4001。
+3. 第一次遇到的未知 peer，先要求同一 session 的最近完整 60 秒窗口至少 30 个
+   样本、最大样本间隔不超过 5 秒且 P50 不高于 400ms；随后从门槛结束后的下一块
+   开始，无过滤采集至少 600 秒。最终 P50 不高于 165ms 就放行，否则记录后重连。
+4. 已通过自动测量的 peer 下次部署可直接使用；已被拒绝的 peer 会直接重连。
+5. 用户级 `hyperliquid-peer-guard.timer` 每小时运行一次。新 session 连接不足 30
+   分钟时延期；满足 30 分钟后统计最近完整 10 分钟。同一 peer 持续运行时也会每
+   小时复测，因此能发现延迟退化，而不只是在 IP 改变时检查。P50 超过 165ms 会
+   精确关闭当前 peer 的出站连接，node 会自动选择下一个 peer。
+
+定时统计写入：
+
+```text
+/home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.json
+/home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.csv
+```
+
+每条记录包含触发来源、decision、peer IP、session event id、10 分钟起止时间和
+高度、count、mean、stdev、p50、p95、p99、min、max、最大样本间隔以及超阈值
+数量。单独使用运行期 summary，避免改写已经冻结的正式探索实验结果。
+
+查看当前 peer 和策略来源（只读）：
+
+```bash
+python3 /home/ec2-user/hl/node/peer_latency/peer_guard.py status
+```
+
+立即执行一次运行期检查：
+
+```bash
+systemctl --user start hyperliquid-peer-guard.service
+journalctl --user -u hyperliquid-peer-guard.service -n 100 --no-pager
+```
+
+可用环境变量覆盖默认值：`HL_PEER_GUARD_STABILITY_SECONDS`、
+`HL_PEER_GUARD_STABILITY_P50_MS`、`HL_PEER_GUARD_MEASUREMENT_SECONDS`、
+`HL_PEER_GUARD_ACCEPT_P50_MS`、`HL_PEER_GUARD_MINIMUM_SESSION_AGE_SECONDS`。
+若临时部署时完全禁用管理器，设置 `HL_PEER_GUARD_ENABLED=0`；只跳过部署阶段的
+阻塞准入、但继续安装小时巡检时，设置 `HL_PEER_GUARD_DEPLOY_CHECK=0`。
+
+下面的 20-peer 探索程序默认在它调用 `deploy_node.sh` 时设置
+`HL_PEER_GUARD_ENABLED=0`，防止正常节点策略提前筛掉实验目标。
+
+## 批量 peer 探索实验
+
 `run_peer_latency_experiment.py` 会重复部署 Hyperliquid node，识别本轮实际承担
 live ABCI 数据的 peer，等待 node 追到稳态，再采集固定时长的 `node_ingress`
-分布。默认每个 peer 正式采样 1 小时，成功记录 10 个不同 peer 后停止，因此
-正式采样时间至少 10 小时。
+分布。默认每个 peer 正式采样 15 分钟，成功记录 20 个不同 peer 后停止，因此
+正式采样时间至少 5 小时。
 
 ## 默认实验口径
 
 一次成功实验按以下状态推进：
 
-1. 执行 `/home/ec2-user/hl/node/deploy_node.sh`，强制重新创建 node 及相关服务。
+1. 执行
+   `HL_DEPLOY_BUILD=0 HL_DEPLOY_RECREATE=0 HL_DEPLOY_READY_TIMEOUT_SECONDS=1800
+   HL_DEPLOY_FRESH_STATE=1 /home/ec2-user/hl/node/deploy_node.sh`，
+   首次清理可从网络重建的 ABCI/EVM 运行状态并重启 node；确认这次网络 bootstrap
+   已追到实时后，可创建 `hyperliquid_data/.network_bootstrap_verified` 标记。后续轮次
+   会保留运行中的可信同步状态，仅关闭当前 outbound TCP/4001 会话来选择新 peer；
+   node、orderbook、pruner、peer-recorder、镜像以及 `node/data` 下的行情输出都会
+   保留。若需要忽略标记再次全量重建，可额外设置
+   `HL_DEPLOY_FORCE_FRESH_STATE=1`。
 2. 从 `node_abci_peer_sessions` 等待本次部署后的 live ABCI peer。
 3. 要求同一 peer 连续 60 秒的样本全部满足 `node_ingress <= 500ms`，至少
    30 个样本，且相邻样本不得中断超过 5 秒。
 4. `deploy_node.sh` 确认 node API 和 orderbook 稳定后，才开始计算稳态窗口；
-   从稳态窗口结束后的下一个区块开始采集 1 小时。
-5. 保存全部 1 小时样本并计算 count、mean、stdev、p50、p95、p99、min、
+   从稳态窗口结束后的下一个区块开始采集 15 分钟。
+5. 保存全部 15 分钟样本并计算 count、mean、stdev、p50、p95、p99、min、
    max，以及超过 500ms 的数量与比例。
-6. 正式测试期间每 5 秒检查一次 `127.0.0.1:8000`，连续 15 秒无法连接则本轮
-   作废，以确保该小时内 orderbook server 正常提供连接。
-7. 再次部署。已经成功测过的 peer 不会重复计入 10 组；遇到重复 peer 会记录
+6. 正式测试期间每 5 秒向 `127.0.0.1:8000/ws` 发起真实 WebSocket 握手；连续
+   15 秒无法得到 HTTP 101 则本轮作废，以确保该窗口内 orderbook server 正常
+   提供连接，而不是仅检查 `docker-proxy` 仍在监听。
+7. 再次部署。已经成功测过的 peer 不会重复计入 20 组；遇到重复 peer 会记录
    为失败 attempt 并重新部署。测量期间发生 peer 切换，本轮也会作废重来。
 
 500ms 只用于进入测量前的稳态门槛，不会过滤正式测量窗口里的尖峰，因此 max
@@ -46,8 +107,8 @@ python3 /home/ec2-user/hl/node/peer_latency/run_peer_latency_experiment.py \
 python3 /home/ec2-user/hl/node/peer_latency/run_peer_latency_experiment.py
 ```
 
-默认结果目录是 `peer_latency/results/run_<UTC时间>`。10 组正式采样本身至少
-需要 10 小时，加上重新部署、追块和稳态等待，总运行时间会更长。建议在 `tmux`
+默认结果目录是 `peer_latency/results/run_<UTC时间>`。20 组正式采样本身至少
+需要 5 小时，加上重新部署、追块和稳态等待，总运行时间会更长。建议在 `tmux`
 或 systemd 中运行。
 
 仅用于开发阶段快速验证整条流程的短窗口示例（不属于正式实验）：
@@ -61,7 +122,7 @@ python3 /home/ec2-user/hl/node/peer_latency/run_peer_latency_experiment.py \
   --sample-seconds 60
 ```
 
-正式运行会拒绝少于 10 个 peer 或每 peer 少于 3600 秒的配置；只有显式提供
+正式运行会拒绝少于 20 个 peer 或每 peer 少于 900 秒的配置；只有显式提供
 `--allow-short-run` 才能绕过这两个下限。
 
 可中断后续跑；已成功测量的 peer 会继续去重：
@@ -73,7 +134,7 @@ python3 /home/ec2-user/hl/node/peer_latency/run_peer_latency_experiment.py \
 ```
 
 如果原 run 使用了非默认参数，恢复时必须再次传入相同参数；只允许调整
-`--target-peers` 和 `--max-attempts`。这可以防止把旧的短窗口混入正式的一小时
+`--target-peers` 和 `--max-attempts`。这可以防止把旧的短窗口混入正式的 15 分钟
 结果。
 
 如果希望使用更轻量的自定义重启命令，可通过 `--deploy-command` 传入。该字符串
@@ -84,15 +145,18 @@ python3 /home/ec2-user/hl/node/peer_latency/run_peer_latency_experiment.py \
   --deploy-command '/path/to/redeploy-node-only.sh'
 ```
 
-默认 deployment 失败会立即停止，避免无人值守时持续破坏一个无法启动的环境；
-peer 重复、等待 peer 超时、稳态超时或测量中切换 peer 则会记录原因并自动进入
-下一次部署。正式窗口内相邻样本中断超过 5 秒也会作废，防止把停止追块的时间
-算成有效的 1 小时。orderbook 连续不可连接超过 15 秒同样会作废。默认最多尝试
-100 次。
+deployment 失败、peer 重复、等待 peer 超时、稳态超时或测量中切换 peer，都会
+记录原因并自动进入下一次部署；单次部署默认最多等待 node 恢复 30 分钟。
+正式窗口内相邻样本中断超过 5 秒也会作废，防止把停止追块的时间算成有效的
+15 分钟。orderbook 连续不可连接超过 15 秒同样会作废。默认最多尝试 400 次，
+以防无法启动的环境无限重试。
 
-每次切换 peer 会按正常部署流程重建 node、orderbook、pruner 和 peer-recorder。
-因此每个 1 小时测试窗口内可以正常连接 orderbook，但小时之间的自动部署会让
-已有 WebSocket 短暂断开；调用方需要像面对正常 node 重启一样自动重连。
+首次可信网络 bootstrap 之后，每次切换 peer 会保留已同步状态和现有容器，仅强制
+重连 live ABCI peer。因此每个 15 分钟测试窗口内可以正常连接 orderbook，窗口间
+也不会主动重启 WebSocket 服务；如果 peer handoff 过久导致输入流中断，orderbook
+自身仍可能触发其既有的重启恢复逻辑，调用方应保持自动重连。
+正式实验开始前应至少成功执行过一次普通 `deploy_node.sh`，确保本机镜像已经
+构建完成；实验轮次不会删除或重新构建这些镜像。
 
 ## 输出
 
@@ -108,19 +172,23 @@ peer 重复、等待 peer 超时、稳态超时或测量中切换 peer 则会记
 `summary.json` 同时记录 session event id、容器 id、起止高度与时间，可以回溯到
 原始 `node_fast_block_times` 和 `node_abci_peer_sessions`。
 
+正式实验结束后，用 `analysis/summarize_experiment.py` 从压缩原始样本重新计算并
+严格核验 20 组结果；具体命令和输出说明见
+[`analysis/README.md`](analysis/README.md)。
+
 ## 常用参数
 
-- `--target-peers`：成功的唯一 peer 数，默认 10。
+- `--target-peers`：成功的唯一 peer 数，默认 20。
 - `--stability-threshold-ms`：稳态 ingress 上限，默认 500。
 - `--stability-seconds`：连续稳态时长，默认 60。
-- `--sample-seconds`：每个 peer 的正式采样时长，默认 3600。
+- `--sample-seconds`：每个 peer 的正式采样时长，默认 900。
 - `--peer-timeout-seconds`：每次部署后等待 live peer 的上限，默认 900。
 - `--stability-timeout-seconds`：拿到 peer 后等待稳态的上限，默认 1800。
 - `--orderbook-host` / `--orderbook-port`：orderbook 探活地址，默认
   `127.0.0.1:8000`。
 - `--orderbook-check-seconds`：orderbook 探活间隔，默认 5 秒。
 - `--orderbook-outage-grace-seconds`：连续不可连接的容忍时间，默认 15 秒。
-- `--max-attempts`：包括失败部署轮次在内的总 attempt 上限，默认 100。
+- `--max-attempts`：包括失败部署轮次在内的总 attempt 上限，默认 400。
 
 历史数据的跨 peer 离线分析器已迁移到 `analysis/`，使用方法见
 [`analysis/README.md`](analysis/README.md)。

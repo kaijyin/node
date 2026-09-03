@@ -1,6 +1,9 @@
 /data/
 /hyperliquid_data/
-/hyperliquid_data.pre-bind-*/
+/hyperliquid_data.pre-*/
 /peer_latency/results/
+# Runtime experiment artifacts are large and machine-local. Keep curated
+# summaries under peer_latency/analysis/summaries/ instead.
+/peer_latency/analysis/runs/
 __pycache__/
 *.py[cod]

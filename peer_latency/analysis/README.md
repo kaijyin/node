@@ -1,5 +1,38 @@
 # Peer 稳态延迟分析
 
+## 20 × 15 分钟正式实验结果
+
+`summarize_experiment.py` 专门校验并发布自动实验的最终结果。它不会信任
+`summary.json` 中已经计算好的数字，而是重新读取每个 peer 的
+`samples/*.csv.gz`，核验以下条件后再计算 mean、stdev、p50、p95、p99、min
+和 max：
+
+- run 状态已经是 `completed`；
+- 至少 20 个互不重复的 peer；
+- 每个 peer 都通过持续至少 60 秒、至少 30 个样本且不高于 500ms 的稳态门槛；
+- 每个原始采样窗口持续至少 900 秒，相邻样本间隔不超过实验配置的上限；
+- 原始样本的数量、时间、高度和全部统计值与在线实验记录一致；
+- 正式窗口内有 orderbook WebSocket 探活记录，且没有未恢复的中断。
+
+实验完成后运行：
+
+```bash
+python3 /home/ec2-user/hl/node/peer_latency/analysis/summarize_experiment.py \
+  /home/ec2-user/hl/node/peer_latency/results/run_<UTC时间>
+```
+
+默认输出到 `analysis/results/run_<UTC时间>/`：
+
+- `peer_latency_20x15m.json`：带校验结论及原始样本 SHA-256 的完整结果；
+- `peer_latency_20x15m.csv`：每个 peer 一行；
+- `peer_latency_20x15m.md`：便于直接阅读的统计表。
+
+发布结果还会按 `mean_ms` 分类：低于 165ms 为 `low_latency`，大于或等于
+165ms 为 `high_latency`；两个分组内部均按均值从小到大排列。CSV 的每个 peer
+也带有 `latency_class` 字段。
+
+以下历史分析器与正式定时实验是两个不同口径。
+
 `analyze_peer_latency.py` 将 `node_abci_peer_sessions` 记录的 live ABCI peer
 session，按高度区间关联到 `node_fast_block_times`，统计不同 peer 在节点接近
 同步时的延迟分布。

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import calendar
 import csv
 import fcntl
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -33,7 +35,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 NODE_DIR = SCRIPT_DIR.parent
 WORKSPACE_DIR = NODE_DIR.parent
 DEFAULT_DATA_DIR = NODE_DIR / "data"
-DEFAULT_DEPLOY_COMMAND = str(NODE_DIR / "deploy_node.sh")
+DEFAULT_DEPLOY_COMMAND = (
+    "env HL_DEPLOY_BUILD=0 HL_DEPLOY_RECREATE=0 HL_DEPLOY_FRESH_STATE=1 "
+    "HL_PEER_GUARD_ENABLED=0 "
+    f"HL_DEPLOY_READY_TIMEOUT_SECONDS=1800 {NODE_DIR / 'deploy_node.sh'}"
+)
 DEFAULT_GOSSIP_CONFIG = WORKSPACE_DIR / "override_gossip_config.json"
 DEFAULT_LOCK_PATH = Path("/tmp/hyperliquid-peer-latency-experiment.lock")
 
@@ -626,15 +632,55 @@ class ExperimentRunner:
         self.gossip_config_path = Path(config.gossip_config)
 
     def orderbook_available(self) -> bool:
+        connection: Optional[socket.socket] = None
         try:
             connection = socket.create_connection(
                 (self.config.orderbook_host, self.config.orderbook_port),
                 timeout=self.config.orderbook_connect_timeout_seconds,
             )
-        except OSError:
+            connection.settimeout(self.config.orderbook_connect_timeout_seconds)
+            websocket_key = base64.b64encode(os.urandom(16)).decode("ascii")
+            request = (
+                "GET /ws HTTP/1.1\r\n"
+                f"Host: {self.config.orderbook_host}:{self.config.orderbook_port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {websocket_key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            )
+            connection.sendall(request.encode("ascii"))
+            response = bytearray()
+            while b"\r\n\r\n" not in response and len(response) < 16 * 1024:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    return False
+                response.extend(chunk)
+            header_lines = bytes(response).split(b"\r\n")
+            if not header_lines or b" 101 " not in header_lines[0]:
+                return False
+            headers: Dict[bytes, bytes] = {}
+            for line in header_lines[1:]:
+                if b":" not in line:
+                    continue
+                name, value = line.split(b":", 1)
+                headers[name.strip().lower()] = value.strip()
+            expected_accept = base64.b64encode(
+                hashlib.sha1(
+                    (websocket_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode(
+                        "ascii"
+                    )
+                ).digest()
+            )
+            return (
+                headers.get(b"upgrade", b"").lower() == b"websocket"
+                and b"upgrade" in headers.get(b"connection", b"").lower()
+                and headers.get(b"sec-websocket-accept") == expected_accept
+            )
+        except (OSError, ValueError):
             return False
-        connection.close()
-        return True
+        finally:
+            if connection is not None:
+                connection.close()
 
     @staticmethod
     def log(message: str) -> None:
@@ -663,10 +709,11 @@ class ExperimentRunner:
             record = self.run_attempt(attempt)
             self.journal.append_attempt(record)
             if record["status"] == "deploy_failed":
-                message = f"attempt {attempt}: deployment failed; stopping"
-                self.journal.write_state("failed", None, message)
-                self.log(message)
-                return 1
+                self.log(
+                    f"attempt {attempt}: deployment failed; recorded and retrying "
+                    "with a new deployment"
+                )
+                continue
             if record["status"] == "completed":
                 stats = record["node_ingress_ms"]
                 self.log(
@@ -1199,8 +1246,8 @@ def default_run_dir() -> Path:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target-peers", type=positive_int, default=10)
-    parser.add_argument("--sample-seconds", type=positive_float, default=3600.0)
+    parser.add_argument("--target-peers", type=positive_int, default=20)
+    parser.add_argument("--sample-seconds", type=positive_float, default=900.0)
     parser.add_argument(
         "--stability-threshold-ms", type=positive_float, default=500.0
     )
@@ -1231,8 +1278,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--orderbook-connect-timeout-seconds", type=positive_float, default=1.0
     )
-    parser.add_argument("--deploy-timeout-seconds", type=positive_float, default=1800.0)
-    parser.add_argument("--max-attempts", type=positive_int, default=100)
+    parser.add_argument("--deploy-timeout-seconds", type=positive_float, default=2700.0)
+    parser.add_argument("--max-attempts", type=positive_int, default=400)
     parser.add_argument("--max-buffered-blocks", type=positive_int, default=1_000_000)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--gossip-config", type=Path, default=DEFAULT_GOSSIP_CONFIG)
@@ -1251,7 +1298,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-short-run",
         action="store_true",
-        help="allow fewer than 10 peers or less than one hour per peer for testing",
+        help="allow fewer than 20 peers or less than 15 minutes per peer for testing",
     )
     return parser
 
@@ -1260,14 +1307,14 @@ def config_from_args(args: argparse.Namespace) -> ExperimentConfig:
     command = shlex.split(args.deploy_command)
     if not command:
         raise ExperimentError("--deploy-command must not be empty")
-    if not args.allow_short_run and args.sample_seconds < 3600:
+    if not args.allow_short_run and args.sample_seconds < 900:
         raise ExperimentError(
-            "formal runs require --sample-seconds >= 3600; "
+            "formal runs require --sample-seconds >= 900; "
             "use --allow-short-run only for development checks"
         )
-    if not args.allow_short_run and args.target_peers < 10:
+    if not args.allow_short_run and args.target_peers < 20:
         raise ExperimentError(
-            "formal runs require --target-peers >= 10; "
+            "formal runs require --target-peers >= 20; "
             "use --allow-short-run only for development checks"
         )
     return ExperimentConfig(

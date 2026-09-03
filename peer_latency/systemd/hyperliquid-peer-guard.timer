@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Hyperliquid live ABCI peer latency every hour
+
+[Timer]
+OnActiveSec=1h
+OnUnitActiveSec=1h
+AccuracySec=1min
+Persistent=true
+Unit=hyperliquid-peer-guard.service
+
+[Install]
+WantedBy=timers.target

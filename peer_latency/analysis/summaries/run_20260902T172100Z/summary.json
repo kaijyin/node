@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "run_id": "run_20260902T172100Z",
+  "status": "stopped",
+  "started_at": "2026-09-02T17:20:48.985006Z",
+  "stopped_at": "2026-09-03T00:40:55.000315Z",
+  "target_peers": 20,
+  "completed_peers": 14,
+  "total_samples": 176033,
+  "total_measurement_duration_seconds": 12603.178237408,
+  "metric": {
+    "name": "node_ingress",
+    "definition": "begin_block_wall_time - block_time",
+    "units": "milliseconds",
+    "measurement_distribution_includes_post_gate_spikes": true
+  },
+  "stability_gate": {
+    "threshold_ms": 500.0,
+    "duration_seconds": 60.0,
+    "minimum_samples": 30,
+    "maximum_sample_gap_seconds": 5.0
+  },
+  "measurement_seconds_per_peer": 900.0,
+  "latency_classification": {
+    "metric": "mean_ms",
+    "threshold_ms": 165.0,
+    "low_latency_rule": "mean_ms < 165",
+    "high_latency_rule": "mean_ms >= 165"
+  },
+  "peer_groups": {
+    "low_latency": [
+      {"latency_rank": 1, "sequence": 8, "peer_ip": "13.193.242.113", "mean_ms": 158.25740957138254},
+      {"latency_rank": 2, "sequence": 11, "peer_ip": "13.196.40.155", "mean_ms": 158.48033821168},
+      {"latency_rank": 3, "sequence": 2, "peer_ip": "52.196.104.31", "mean_ms": 159.0641342918242},
+      {"latency_rank": 4, "sequence": 4, "peer_ip": "13.115.55.131", "mean_ms": 159.46051972537148},
+      {"latency_rank": 5, "sequence": 14, "peer_ip": "88.216.188.14", "mean_ms": 160.67790516861865},
+      {"latency_rank": 6, "sequence": 9, "peer_ip": "47.74.35.125", "mean_ms": 161.54022571130952},
+      {"latency_rank": 7, "sequence": 1, "peer_ip": "18.178.238.234", "mean_ms": 164.58703675965666}
+    ],
+    "high_latency": [
+      {"latency_rank": 1, "sequence": 5, "peer_ip": "57.180.5.1", "mean_ms": 170.72581154509368},
+      {"latency_rank": 2, "sequence": 6, "peer_ip": "52.193.94.222", "mean_ms": 177.7796498225577},
+      {"latency_rank": 3, "sequence": 12, "peer_ip": "34.104.243.246", "mean_ms": 179.3321205561416},
+      {"latency_rank": 4, "sequence": 7, "peer_ip": "156.59.230.159", "mean_ms": 209.71173726409543},
+      {"latency_rank": 5, "sequence": 10, "peer_ip": "178.249.213.169", "mean_ms": 210.49690999155618},
+      {"latency_rank": 6, "sequence": 3, "peer_ip": "46.250.255.17", "mean_ms": 234.3204685275821},
+      {"latency_rank": 7, "sequence": 13, "peer_ip": "109.94.99.207", "mean_ms": 264.7343864437818}
+    ]
+  },
+  "peers": [
+    {"sequence": 1, "attempt": 2, "peer_ip": "18.178.238.234", "latency_class": "low_latency", "measurement_duration_seconds": 900.11223004, "count": 12582, "mean_ms": 164.58703675965666, "stdev_ms": 45.121523964423844, "p50_ms": 161.08490999999998, "p95_ms": 186.32536785, "p99_ms": 225.50481091000012, "min_ms": 120.342767, "max_ms": 2057.088286, "over_500ms_count": 17, "over_500ms_percent": 0.13511365442695913},
+    {"sequence": 2, "attempt": 5, "peer_ip": "52.196.104.31", "latency_class": "low_latency", "measurement_duration_seconds": 900.215804991, "count": 12696, "mean_ms": 159.0641342918242, "stdev_ms": 18.46943759444293, "p50_ms": 157.182076, "p95_ms": 178.45533225, "p99_ms": 203.75192284999926, "min_ms": 83.432408, "max_ms": 550.049856, "over_500ms_count": 3, "over_500ms_percent": 0.023629489603024575},
+    {"sequence": 3, "attempt": 7, "peer_ip": "46.250.255.17", "latency_class": "high_latency", "measurement_duration_seconds": 900.383756714, "count": 12635, "mean_ms": 234.3204685275821, "stdev_ms": 197.17506749857105, "p50_ms": 173.815561, "p95_ms": 552.4705599999998, "p99_ms": 1347.0073710799998, "min_ms": 128.255895, "max_ms": 1662.64801, "over_500ms_count": 709, "over_500ms_percent": 5.611396913335971},
+    {"sequence": 4, "attempt": 9, "peer_ip": "13.115.55.131", "latency_class": "low_latency", "measurement_duration_seconds": 900.362108965, "count": 12719, "mean_ms": 159.46051972537148, "stdev_ms": 18.06381540816819, "p50_ms": 157.615234, "p95_ms": 180.39683659999997, "p99_ms": 208.33682355999994, "min_ms": 116.84228, "max_ms": 578.83459, "over_500ms_count": 2, "over_500ms_percent": 0.015724506643604058},
+    {"sequence": 5, "attempt": 10, "peer_ip": "57.180.5.1", "latency_class": "high_latency", "measurement_duration_seconds": 900.370966408, "count": 12596, "mean_ms": 170.72581154509368, "stdev_ms": 69.8397854488866, "p50_ms": 162.4747595, "p95_ms": 197.52131475, "p99_ms": 354.05728004999764, "min_ms": 121.392799, "max_ms": 1943.568661, "over_500ms_count": 75, "over_500ms_percent": 0.5954271197205462},
+    {"sequence": 6, "attempt": 11, "peer_ip": "52.193.94.222", "latency_class": "high_latency", "measurement_duration_seconds": 900.034403732, "count": 12652, "mean_ms": 177.7796498225577, "stdev_ms": 92.07365216386667, "p50_ms": 162.2978625, "p95_ms": 227.10774529999998, "p99_ms": 538.3681689799997, "min_ms": 102.891496, "max_ms": 1543.876822, "over_500ms_count": 142, "over_500ms_percent": 1.1223521972810624},
+    {"sequence": 7, "attempt": 12, "peer_ip": "156.59.230.159", "latency_class": "high_latency", "measurement_duration_seconds": 900.225013971, "count": 12575, "mean_ms": 209.71173726409543, "stdev_ms": 197.85211809771343, "p50_ms": 176.230469, "p95_ms": 268.2249637, "p99_ms": 1310.457305320002, "min_ms": 132.399969, "max_ms": 2587.091632, "over_500ms_count": 285, "over_500ms_percent": 2.2664015904572565},
+    {"sequence": 8, "attempt": 14, "peer_ip": "13.193.242.113", "latency_class": "low_latency", "measurement_duration_seconds": 900.1466687, "count": 12419, "mean_ms": 158.25740957138254, "stdev_ms": 18.900288741566637, "p50_ms": 156.809196, "p95_ms": 175.66620859999998, "p99_ms": 199.54694149999997, "min_ms": 120.061152, "max_ms": 537.025986, "over_500ms_count": 4, "over_500ms_percent": 0.032208712456719545},
+    {"sequence": 9, "attempt": 15, "peer_ip": "47.74.35.125", "latency_class": "low_latency", "measurement_duration_seconds": 900.039303389, "count": 12432, "mean_ms": 161.54022571130952, "stdev_ms": 14.86140227475721, "p50_ms": 160.033436, "p95_ms": 181.46671304999995, "p99_ms": 203.69045458000002, "min_ms": 120.899902, "max_ms": 419.790483, "over_500ms_count": 0, "over_500ms_percent": 0.0},
+    {"sequence": 10, "attempt": 16, "peer_ip": "178.249.213.169", "latency_class": "high_latency", "measurement_duration_seconds": 900.038687064, "count": 12672, "mean_ms": 210.49690999155618, "stdev_ms": 13.936899279269468, "p50_ms": 209.3989455, "p95_ms": 227.41225914999998, "p99_ms": 243.95930298, "min_ms": 167.832006, "max_ms": 673.612369, "over_500ms_count": 6, "over_500ms_percent": 0.04734848484848485},
+    {"sequence": 11, "attempt": 17, "peer_ip": "13.196.40.155", "latency_class": "low_latency", "measurement_duration_seconds": 900.356148884, "count": 12500, "mean_ms": 158.48033821168, "stdev_ms": 12.524115460820973, "p50_ms": 157.674935, "p95_ms": 176.4897085, "p99_ms": 193.28656361999998, "min_ms": 119.926883, "max_ms": 395.428545, "over_500ms_count": 0, "over_500ms_percent": 0.0},
+    {"sequence": 12, "attempt": 18, "peer_ip": "34.104.243.246", "latency_class": "high_latency", "measurement_duration_seconds": 900.478038833, "count": 12513, "mean_ms": 179.3321205561416, "stdev_ms": 126.90803563477293, "p50_ms": 162.725031, "p95_ms": 198.58004599999998, "p99_ms": 640.5978621599972, "min_ms": 124.747973, "max_ms": 2413.792704, "over_500ms_count": 151, "over_500ms_percent": 1.206744985215376},
+    {"sequence": 13, "attempt": 22, "peer_ip": "109.94.99.207", "latency_class": "high_latency", "measurement_duration_seconds": 900.267498067, "count": 12576, "mean_ms": 264.7343864437818, "stdev_ms": 12.39407122671883, "p50_ms": 263.972873, "p95_ms": 282.89015875, "p99_ms": 299.668968, "min_ms": 226.243874, "max_ms": 643.581182, "over_500ms_count": 3, "over_500ms_percent": 0.02385496183206107},
+    {"sequence": 14, "attempt": 27, "peer_ip": "88.216.188.14", "latency_class": "low_latency", "measurement_duration_seconds": 900.14760765, "count": 12466, "mean_ms": 160.67790516861865, "stdev_ms": 22.345699073460075, "p50_ms": 158.7524455, "p95_ms": 181.12278575, "p99_ms": 202.18306765000008, "min_ms": 120.000099, "max_ms": 692.108498, "over_500ms_count": 17, "over_500ms_percent": 0.13637092892668057}
+  ]
+}

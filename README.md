@@ -107,8 +107,16 @@ session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使
 `node_fast_block_times`，不会向其中增加或改写字段。
 
 如需自动重复部署、只测试不同 peer，并在达到 `node_ingress <= 500ms` 的
-连续稳态后为每个 peer 采集 1 小时分布，见
+连续 1 分钟稳态后为每个 peer 采集 15 分钟分布、直到完成 20 个唯一 peer，见
 [`peer_latency/README.md`](peer_latency/README.md)。
+
+正常部署执行 `deploy_node.sh` 时还会启用低延迟 peer 准入和每小时巡检。当前正式
+实验 summary 中未加入 `reserved_peer_ips` 的 peer 会直接断开；未知 peer 先要求
+最近连续 1 分钟的 P50 不高于 400ms，再无过滤采集 10 分钟，只有 10 分钟 P50
+不高于 165ms 才继续运行。巡检结果在
+`peer_latency/analysis/summaries/automatic_peer_guard/summary.{json,csv}`，详见
+[`peer_latency/README.md`](peer_latency/README.md#正常节点自动-peer-管理)。重连只
+关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。
 
 有关示例及所有可写入数据类型的更多信息，请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data)。
 

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-09-03T01:15:53.536064Z",
+  "metric": {
+    "name": "node_ingress",
+    "definition": "begin_block_wall_time - block_time",
+    "units": "milliseconds"
+  },
+  "policy": {
+    "deployment_unknown_stability_seconds": 60.0,
+    "deployment_unknown_stability_p50_ms": 400.0,
+    "measurement_seconds": 600.0,
+    "accept_p50_ms": 165.0,
+    "hourly_minimum_session_age_seconds": 1800.0,
+    "maximum_sample_gap_seconds": 5.0
+  },
+  "observation_count": 1,
+  "accepted_count": 1,
+  "rejected_count": 0,
+  "observations": [
+    {
+      "sequence": 1,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "peer_ip": "74.63.207.14",
+      "session_event_id": "5dc42689aae26bfb76ca318a4b5d54cc",
+      "connected_at": "2026-09-03T00:42:53.473368656Z",
+      "container_id": "c85617a56c5decfeb1f5a204a97e7da3088fc1878c8e5473d2ce70f765bb55ff",
+      "evaluated_at": "2026-09-03T01:15:53.535300Z",
+      "measurement": {
+        "started_at": "2026-09-03T01:05:53.288654832",
+        "finished_at": "2026-09-03T01:15:53.327806398",
+        "duration_seconds": 600.039151566,
+        "first_height": 1133467693,
+        "last_height": 1133476149,
+        "max_sample_gap_seconds": 0.394770441
+      },
+      "node_ingress_ms": {
+        "count": 8457,
+        "mean_ms": 164.89885958472271,
+        "stdev_ms": 27.232237845010626,
+        "p50_ms": 160.31324,
+        "p95_ms": 192.5495604,
+        "p99_ms": 286.52784708000047,
+        "min_ms": 120.302665,
+        "max_ms": 560.231199,
+        "over_accept_threshold_count": 2752,
+        "over_accept_threshold_percent": 32.5410902211186,
+        "over_stability_threshold_count": 25,
+        "over_stability_threshold_percent": 0.2956131015726617
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "stability_p50_ms": 400.0
+      }
+    }
+  ]
+}
