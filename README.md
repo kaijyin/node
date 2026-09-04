@@ -92,7 +92,8 @@ visor 二进制程序负责启动和管理子节点进程。
 
 ### Live ABCI peer 记录
 
-Compose 中的 `peer-recorder` sidecar 会读取 node 容器的 `json-file` 日志，并将
+Compose 中的 `peer-guard` sidecar 会运行 `peer_guard.py record`，读取 node
+容器的 `json-file` 日志，并将
 每次成功的 live ABCI peer 连接（`send_abci=false`）绑定到连接后第一条
 `node_fast_block_times` 记录。结果按 UTC 日期追加到：
 
@@ -103,17 +104,19 @@ Compose 中的 `peer-recorder` sidecar 会读取 node 容器的 `json-file` 日�
 每行是一个 JSON session，主要字段为 `peer_ip`、`connected_at_ns`、
 `first_height` 和 `first_begin_block_wall_time`。从该 `first_height` 到下一条
 session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使用的
-`send_abci=true` peer 不会写入。recorder 只读原始
+`send_abci=true` peer 不会写入。peer guard recorder 只读原始
 `node_fast_block_times`，不会向其中增加或改写字段。
 
 如需自动重复部署、只测试不同 peer，并在达到 `node_ingress <= 500ms` 的
 连续 1 分钟稳态后为每个 peer 采集 15 分钟分布、直到完成 20 个唯一 peer，见
 [`peer_latency/README.md`](peer_latency/README.md)。
 
-正常部署执行 `deploy_node.sh` 时还会启用低延迟 peer 准入和每小时巡检。当前正式
-实验 summary 中未加入 `reserved_peer_ips` 的 peer 会直接断开；未知 peer 先要求
-最近连续 1 分钟的 P50 不高于 400ms，再无过滤采集 10 分钟，只有 10 分钟 P50
-不高于 165ms 才继续运行。巡检结果在
+正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每小时执行同一
+检查。只有实际清空 ABCI/EVM 状态的 fresh deploy 才先自由追块 5 分钟；普通部署、
+每小时检查和换 peer 都直接使用当前 session 最近完整、连续、无过滤的 1 分钟
+`node_ingress`。P50 不高于 165ms 就接受；高于 165ms、但不超过 30 秒时精确关闭
+当前 outbound TCP/4001，并对 node 自动选出的新 peer 直接检查 1 分钟。P50 高于
+30 秒则执行强制 fresh deploy，完成后重新执行“5 分钟预热 + 1 分钟检查”。巡检结果在
 `peer_latency/analysis/summaries/automatic_peer_guard/summary.{json,csv}`，详见
 [`peer_latency/README.md`](peer_latency/README.md#正常节点自动-peer-管理)。重连只
 关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。

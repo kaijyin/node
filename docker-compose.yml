@@ -88,9 +88,9 @@ services:
         max-size: 20m
         max-file: "3"
 
-  peer-recorder:
+  peer-guard:
     build:
-      context: ./peer_recorder
+      context: ./peer_latency
     init: true
     restart: unless-stopped
     read_only: true
@@ -98,8 +98,8 @@ services:
     cap_drop:
       - ALL
     cap_add:
-      # Required only to keep session files owned like the node data (uid 10000)
-      # while the process runs as root to read root-owned Docker json logs.
+      # Keep session files owned like node data (uid 10000) while reading
+      # root-owned Docker json logs.
       - CHOWN
       - DAC_OVERRIDE
       - FOWNER
@@ -108,15 +108,15 @@ services:
     environment:
       COMPOSE_PROJECT: hyperliquid-mainnet
       NODE_SERVICE: node
-      POLL_SECONDS: "0.5"
+      HL_PEER_GUARD_RECORD_POLL_SECONDS: "0.5"
       OUTPUT_UID: "10000"
       OUTPUT_GID: "10000"
     depends_on:
       node:
         condition: service_started
     volumes:
-      # Read Docker json-file logs directly.  This is narrower than granting
-      # the recorder access to the Docker daemon socket.
+      # Reading Docker json-file logs is narrower than granting access to the
+      # Docker daemon socket.
       - type: bind
         source: /var/lib/docker/containers
         target: /docker-containers
@@ -166,7 +166,7 @@ services:
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full
       - --coins
-      - HYPE,ZEC,PUMP,ENA,XRP,TRUMP,FARTCOIN
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind

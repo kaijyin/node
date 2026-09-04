@@ -49,7 +49,7 @@ completion latency = ingress latency + apply latency
 节点追历史块的阶段，但该指标仍不是纯网络 RTT：它还包含 peer 发送、节点本地
 排队和时钟偏差。
 
-session 的归属规则与 peer recorder 文档一致：从当前 session 的
+session 的归属规则与 peer guard recorder 文档一致：从当前 session 的
 `first_height` 开始，到下一 session 的 `first_height - 1`。若多个 session
 具有相同 `first_height`，最后建立的 session 获得该高度，之前的 session 为
 零区块区间。

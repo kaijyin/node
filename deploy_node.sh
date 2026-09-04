@@ -2,29 +2,17 @@
 set -Eeuo pipefail
 
 readonly WORKSPACE_DIR="/home/ec2-user/hl"
-readonly SELECTOR_PATH="${WORKSPACE_DIR}/select_seed.sh"
 readonly GOSSIP_CONFIG_PATH="${WORKSPACE_DIR}/override_gossip_config.json"
 readonly COMPOSE_FILE="${WORKSPACE_DIR}/node/docker-compose.yml"
 readonly NODE_STATE_DIR="${WORKSPACE_DIR}/node/hyperliquid_data"
-readonly NETWORK_BOOTSTRAP_MARKER="${NODE_STATE_DIR}/.network_bootstrap_verified"
 readonly PEER_GUARD_PATH="${WORKSPACE_DIR}/node/peer_latency/peer_guard.py"
 readonly PEER_GUARD_SYSTEMD_DIR="${WORKSPACE_DIR}/node/peer_latency/systemd"
 readonly USER_SYSTEMD_DIR="/home/ec2-user/.config/systemd/user"
 readonly DEPLOY_LOCK_FILE="/tmp/hyperliquid-node-deploy.lock"
-readonly SEED_COUNT=3
-# 15-minute mean node_ingress < 165ms, ordered by mean ascending.
-readonly DEFAULT_RESERVED_PEER_IPS_JSON='[
-  "13.193.242.113",
-  "13.196.40.155",
-  "52.196.104.31",
-  "13.115.55.131",
-  "88.216.188.14",
-  "47.74.35.125",
-  "18.178.238.234"
-]'
 readonly READY_TIMEOUT_SECONDS="${HL_DEPLOY_READY_TIMEOUT_SECONDS:-600}"
 readonly ORDERBOOK_STABLE_SECONDS=60
 readonly NODE_STOP_TIMEOUT_SECONDS=120
+readonly MAX_LOCAL_LAG_SECONDS="${HL_DEPLOY_MAX_LOCAL_LAG_SECONDS:-900}"
 readonly BUILD_IMAGES="${HL_DEPLOY_BUILD:-1}"
 readonly RECREATE_CONTAINERS="${HL_DEPLOY_RECREATE:-1}"
 readonly FRESH_STATE="${HL_DEPLOY_FRESH_STATE:-0}"
@@ -57,8 +45,29 @@ prepare_fresh_bootstrap_state() {
     log "Fresh peer bootstrap state is ready"
 }
 
-if [ ! -x "$SELECTOR_PATH" ]; then
-    printf 'Seed selector is missing or not executable: %s\n' "$SELECTOR_PATH" >&2
+local_state_lag_seconds() {
+    local state_path="${NODE_STATE_DIR}/visor_abci_state.json"
+    local consensus_time
+    local consensus_epoch
+    local current_epoch
+
+    [ -f "$state_path" ] || return 2
+    consensus_time=$(jq -er \
+        '.consensus_time | select(type == "string" and length > 0)' \
+        "$state_path") || return 3
+    consensus_epoch=$(date -u --date="${consensus_time} UTC" +%s) || return 3
+    current_epoch=$(date -u +%s)
+
+    if [ "$consensus_epoch" -gt "$current_epoch" ]; then
+        printf '0\n'
+    else
+        printf '%d\n' "$((current_epoch - consensus_epoch))"
+    fi
+}
+
+if [ ! -r "$GOSSIP_CONFIG_PATH" ]; then
+    printf 'Gossip configuration is missing or unreadable: %s\n' \
+        "$GOSSIP_CONFIG_PATH" >&2
     exit 1
 fi
 
@@ -118,6 +127,11 @@ if ! [[ "$READY_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
         "$READY_TIMEOUT_SECONDS" >&2
     exit 1
 fi
+if ! [[ "$MAX_LOCAL_LAG_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'HL_DEPLOY_MAX_LOCAL_LAG_SECONDS must be a positive integer, got: %s\n' \
+        "$MAX_LOCAL_LAG_SECONDS" >&2
+    exit 1
+fi
 
 exec 9>"$DEPLOY_LOCK_FILE"
 if ! flock -n 9; then
@@ -125,51 +139,27 @@ if ! flock -n 9; then
     exit 1
 fi
 
-temporary_config=$(mktemp "${WORKSPACE_DIR}/.override_gossip_config.XXXXXX")
-temporary_merged_config=$(mktemp "${WORKSPACE_DIR}/.override_gossip_config.merged.XXXXXX")
-cleanup() {
-    rm -f -- "$temporary_config" "$temporary_merged_config"
-}
-trap cleanup EXIT
-
-log "Selecting the ${SEED_COUNT} lowest-scoring Mainnet root nodes"
-"$SELECTOR_PATH" -n "$SEED_COUNT" -o "$temporary_config"
-
-log "Ensuring the default reserved peers are retained"
-jq --argjson reserved "$DEFAULT_RESERVED_PEER_IPS_JSON" '
-    .reserved_peer_ips = (
-        reduce ($reserved + (.reserved_peer_ips // []))[] as $ip
-            ([]; if index($ip) == null then . + [$ip] else . end)
-    )
-' "$temporary_config" >"$temporary_merged_config"
-mv -f -- "$temporary_merged_config" "$temporary_config"
-
 if ! jq -e \
-    --argjson expected "$SEED_COUNT" \
-    --argjson reserved "$DEFAULT_RESERVED_PEER_IPS_JSON" '
-    .chain == "Mainnet"
-    and .try_new_peers == true
+    'type == "object"
+    and .chain == "Mainnet"
+    and (.try_new_peers | type == "boolean")
     and (.reserved_peer_ips | type == "array")
     and (.reserved_peer_ips | all(.[]; type == "string" and length > 0))
     and (
-        (.reserved_peer_ips) as $configured
-        | ($reserved - $configured | length == 0)
-    )
-    and (
         .root_node_ips
         | type == "array"
-        and length == $expected
-        and all(.[]; (.Ip | type == "string") and (.Ip | length > 0))
+        and length > 0
+        and all(.[]; type == "object" and (.Ip | type == "string" and length > 0))
     )
-' "$temporary_config" >/dev/null; then
-    printf 'Generated gossip configuration failed validation\n' >&2
+' "$GOSSIP_CONFIG_PATH" >/dev/null; then
+    printf 'Existing gossip configuration failed validation: %s\n' \
+        "$GOSSIP_CONFIG_PATH" >&2
     exit 1
 fi
 
-chmod 0644 "$temporary_config"
-mv -f -- "$temporary_config" "$GOSSIP_CONFIG_PATH"
-trap - EXIT
-log "Installed generated gossip configuration at ${GOSSIP_CONFIG_PATH}"
+root_count=$(jq '.root_node_ips | length' "$GOSSIP_CONFIG_PATH")
+try_new_peers=$(jq -r '.try_new_peers' "$GOSSIP_CONFIG_PATH")
+log "Using existing gossip configuration at ${GOSSIP_CONFIG_PATH} (roots=${root_count}, try_new_peers=${try_new_peers})"
 
 docker_command=(docker)
 if ! docker info >/dev/null 2>&1; then
@@ -181,21 +171,44 @@ if ! docker info >/dev/null 2>&1; then
     fi
 fi
 
-effective_fresh_state="$FRESH_STATE"
+node_container=$("${docker_command[@]}" compose -f "$COMPOSE_FILE" ps -q node)
+node_running=0
+if [ -n "$node_container" ] \
+    && [ "$("${docker_command[@]}" inspect --format '{{.State.Status}}' "$node_container")" = "running" ]; then
+    node_running=1
+fi
+
+effective_fresh_state=0
 force_live_reconnect=0
-if [ "$FRESH_STATE" = "1" ] \
-    && [ "$FORCE_FRESH_STATE" = "0" ] \
-    && [ -f "$NETWORK_BOOTSTRAP_MARKER" ]; then
-    if curl --silent --fail --max-time 3 \
-        --request POST \
-        --header 'Content-Type: application/json' \
-        --data '{"type":"meta"}' \
-        http://127.0.0.1:3001/info >/dev/null; then
-        effective_fresh_state=0
+preserve_running_node=0
+local_lag_seconds=""
+
+if [ "$FORCE_FRESH_STATE" = "1" ]; then
+    effective_fresh_state=1
+    log "Forcing a fresh peer bootstrap by explicit request"
+elif local_lag_seconds=$(local_state_lag_seconds); then
+    log "Local consensus state is ${local_lag_seconds}s behind (fresh threshold=${MAX_LOCAL_LAG_SECONDS}s)"
+    if [ "$local_lag_seconds" -ge "$MAX_LOCAL_LAG_SECONDS" ]; then
+        effective_fresh_state=1
+        log "Local state is at least ${MAX_LOCAL_LAG_SECONDS}s behind; forcing a fresh peer bootstrap"
+    elif [ "$node_running" = "1" ] && [ "$FRESH_STATE" = "1" ]; then
         force_live_reconnect=1
-        log "Verified network bootstrap marker found; preserving the running node state"
+        log "Local state is fresh; preserving the running node and selecting a new peer"
+    elif [ "$node_running" = "1" ]; then
+        preserve_running_node=1
+        log "Local state is fresh; preserving the running node without a restart"
     else
-        log "Verified marker exists but the node API is unavailable; rebuilding state"
+        log "Local state is fresh but the node is stopped; starting it without clearing state"
+    fi
+else
+    state_status=$?
+    if [ "$state_status" -eq 2 ]; then
+        effective_fresh_state=1
+        log "No local consensus state exists; starting a fresh peer bootstrap"
+    else
+        printf 'Cannot determine local consensus lag from %s\n' \
+            "${NODE_STATE_DIR}/visor_abci_state.json" >&2
+        exit 1
     fi
 fi
 
@@ -217,7 +230,28 @@ if [ "$effective_fresh_state" = "1" ]; then
     prepare_fresh_bootstrap_state
 fi
 
-if [ "$RECREATE_CONTAINERS" = "0" ]; then
+if [ "$preserve_running_node" = "1" ]; then
+    auxiliary_up=(
+        "${docker_command[@]}" compose -f "$COMPOSE_FILE" up
+        -d
+        --no-deps
+    )
+    if [ "$RECREATE_CONTAINERS" = "1" ]; then
+        auxiliary_up+=(--force-recreate)
+        if [ "$BUILD_IMAGES" = "1" ]; then
+            log "Building and deploying auxiliary services without restarting node"
+            auxiliary_up+=(--build)
+        else
+            log "Deploying auxiliary services without rebuilding images or restarting node"
+            auxiliary_up+=(--no-build)
+        fi
+    else
+        log "Ensuring auxiliary services are running without restarting node"
+        auxiliary_up+=(--no-build)
+    fi
+    auxiliary_up+=(orderbook pruner peer-guard)
+    "${auxiliary_up[@]}"
+elif [ "$RECREATE_CONTAINERS" = "0" ]; then
     if [ "$effective_fresh_state" = "1" ]; then
         log "Starting the existing node container to select a new peer"
         "${docker_command[@]}" compose -f "$COMPOSE_FILE" start node
@@ -248,15 +282,15 @@ if [ "$RECREATE_CONTAINERS" = "0" ]; then
         "${docker_command[@]}" compose -f "$COMPOSE_FILE" restart node
     fi
     if [ "$force_live_reconnect" = "1" ]; then
-        log "Keeping orderbook, pruner, and peer recorder running across the peer handoff"
+        log "Keeping orderbook, pruner, and peer guard running across the peer handoff"
     else
         # orderbook shares node's network namespace.  Recreate these lightweight
         # service containers so Docker resolves the current node container ID;
         # restarting an older container can leave NetworkMode pointing at a node
         # container that no longer exists.
-        log "Recreating orderbook, pruner, and peer recorder without rebuilding images"
+        log "Recreating orderbook, pruner, and peer guard without rebuilding images"
         "${docker_command[@]}" compose -f "$COMPOSE_FILE" up \
-            -d --force-recreate --no-build orderbook pruner peer-recorder
+            -d --force-recreate --no-build orderbook pruner peer-guard
     fi
 else
     compose_up=(
@@ -265,12 +299,12 @@ else
         --force-recreate
     )
     if [ "$BUILD_IMAGES" = "1" ]; then
-        log "Building and deploying node, orderbook, pruner, and peer recorder"
+        log "Building and deploying node, orderbook, pruner, and peer guard"
         compose_up+=(--build)
     else
-        log "Redeploying node, orderbook, pruner, and peer recorder without rebuilding images"
+        log "Redeploying node, orderbook, pruner, and peer guard without rebuilding images"
     fi
-    compose_up+=(node orderbook pruner peer-recorder)
+    compose_up+=(node orderbook pruner peer-guard)
     "${compose_up[@]}"
 fi
 
@@ -327,7 +361,7 @@ while true; do
 done
 
 if [ "$PEER_GUARD_ENABLED" = "1" ]; then
-    log "Installing and enabling the hourly peer latency guard"
+    log "Installing the hourly peer latency guard"
     install -d -m 0755 "$USER_SYSTEMD_DIR"
     install -m 0644 \
         "${PEER_GUARD_SYSTEMD_DIR}/hyperliquid-peer-guard.service" \
@@ -336,13 +370,22 @@ if [ "$PEER_GUARD_ENABLED" = "1" ]; then
         "${PEER_GUARD_SYSTEMD_DIR}/hyperliquid-peer-guard.timer" \
         "${USER_SYSTEMD_DIR}/hyperliquid-peer-guard.timer"
     systemctl --user daemon-reload
-    systemctl --user enable --now hyperliquid-peer-guard.timer
 
     if [ "$PEER_GUARD_DEPLOY_CHECK" = "1" ]; then
-        log "Applying the normal-deployment peer admission policy"
-        /usr/bin/python3 -u "$PEER_GUARD_PATH" deploy
+        peer_guard_args=(hourly)
+        if [ "$effective_fresh_state" = "1" ]; then
+            log "Running the post-fresh-deploy five-minute warm-up and one-minute peer check"
+            peer_guard_args+=(--initial)
+        else
+            log "Running the one-minute peer check without a catch-up delay"
+        fi
+        /usr/bin/python3 -u "$PEER_GUARD_PATH" "${peer_guard_args[@]}"
     fi
+
+    log "Enabling hourly peer latency checks"
+    systemctl --user enable --now hyperliquid-peer-guard.timer
+    systemctl --user restart hyperliquid-peer-guard.timer
 fi
 
-log "Deployment completed; node API, orderbook, and peer policy are ready"
+log "Deployment completed; node API, orderbook, and peer checks are ready"
 "${docker_command[@]}" compose -f "$COMPOSE_FILE" ps

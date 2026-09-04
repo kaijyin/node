@@ -3,19 +3,27 @@
 ## 正常节点自动 peer 管理
 
 `peer_guard.py` 已接入正常的 `deploy_node.sh`，与下面的批量探索实验互相独立。
+同一脚本的 `record` 模式由 Compose `peer-guard` sidecar 持续运行，负责从 node
+日志生成 `node_abci_peer_sessions`；唯一的检查模式 `hourly` 消费这些 session。
 默认策略如下：
 
-1. `reserved_peer_ips` 中的 peer 在部署时直接放行。
-2. `analysis/summaries/run_*/summary.json` 中出现过、但未加入 reserved 的 peer
-   是固定拒绝集，部署时直接关闭该 peer 的 outbound TCP/4001。
-3. 第一次遇到的未知 peer，先要求同一 session 的最近完整 60 秒窗口至少 30 个
-   样本、最大样本间隔不超过 5 秒且 P50 不高于 400ms；随后从门槛结束后的下一块
-   开始，无过滤采集至少 600 秒。最终 P50 不高于 165ms 就放行，否则记录后重连。
-4. 已通过自动测量的 peer 下次部署可直接使用；已被拒绝的 peer 会直接重连。
-5. 用户级 `hyperliquid-peer-guard.timer` 每小时运行一次。新 session 连接不足 30
-   分钟时延期；满足 30 分钟后统计最近完整 10 分钟。同一 peer 持续运行时也会每
-   小时复测，因此能发现延迟退化，而不只是在 IP 改变时检查。P50 超过 165ms 会
-   精确关闭当前 peer 的出站连接，node 会自动选择下一个 peer。
+1. `deploy_node.sh` 在 node API 和 orderbook 就绪后执行一次检查。只有本次确实清空
+   ABCI/EVM 状态并 fresh deploy 时才使用 `hourly --initial`；保留状态的普通部署直接
+   使用 `hourly`。
+2. fresh deploy 后自由追块 300 秒，这段时间不计入统计。预热期间如果 peer 改变，
+   对新 peer 重新预热；普通部署、手动换 peer 和自动换 peer 都不执行该预热。
+3. 每次检查取当前 session 最近完整、连续、无过滤的 60 秒 `node_ingress`。如果新
+   peer 尚未积累完整一分钟，只等待一分钟窗口形成，不额外等待追块时间。
+4. 窗口至少需要 30 个样本、最大样本间隔不超过 5 秒，最新样本不超过 15 秒。
+   这些条件只验证窗口完整性，不过滤窗口内的高延迟样本。
+5. 一分钟延迟 P50 不高于 165ms 就接受；高于 165ms、但不超过 30,000ms 时记录为
+   拒绝并精确关闭当前 outbound TCP/4001。node 自动选出新 peer 后立即开始下一次
+   一分钟检查，不再预热。
+6. 一分钟延迟 P50 高于 30,000ms 时，执行 `HL_DEPLOY_FORCE_FRESH_STATE=1` 的完整
+   `deploy_node.sh`，清理可重建的 ABCI/EVM 状态并重新部署。部署脚本不递归启动另一
+   个 guard；当前 guard 在部署完成后负责重新执行“5 分钟预热 + 1 分钟检查”。
+7. 以上过程持续到接受一个 peer 或达到默认 6 小时安全超时。部署完成后启用
+   `hyperliquid-peer-guard.timer`，以后每小时直接检查最近完整一分钟。
 
 定时统计写入：
 
@@ -24,11 +32,11 @@
 /home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.csv
 ```
 
-每条记录包含触发来源、decision、peer IP、session event id、10 分钟起止时间和
+每条记录包含触发来源、decision、action、peer IP、session event id、1 分钟起止时间和
 高度、count、mean、stdev、p50、p95、p99、min、max、最大样本间隔以及超阈值
 数量。单独使用运行期 summary，避免改写已经冻结的正式探索实验结果。
 
-查看当前 peer 和策略来源（只读）：
+查看当前 peer 和检查参数（只读）：
 
 ```bash
 python3 /home/ec2-user/hl/node/peer_latency/peer_guard.py status
@@ -41,11 +49,24 @@ systemctl --user start hyperliquid-peer-guard.service
 journalctl --user -u hyperliquid-peer-guard.service -n 100 --no-pager
 ```
 
-可用环境变量覆盖默认值：`HL_PEER_GUARD_STABILITY_SECONDS`、
-`HL_PEER_GUARD_STABILITY_P50_MS`、`HL_PEER_GUARD_MEASUREMENT_SECONDS`、
-`HL_PEER_GUARD_ACCEPT_P50_MS`、`HL_PEER_GUARD_MINIMUM_SESSION_AGE_SECONDS`。
-若临时部署时完全禁用管理器，设置 `HL_PEER_GUARD_ENABLED=0`；只跳过部署阶段的
-阻塞准入、但继续安装小时巡检时，设置 `HL_PEER_GUARD_DEPLOY_CHECK=0`。
+立即异步检查当前 live ABCI peer：
+
+```bash
+/home/ec2-user/hl/node/check_peer_now.sh
+```
+
+脚本本身不关闭连接、不重启 node，也不清理本地状态，只会立即启动
+`hyperliquid-peer-guard.service`。peer guard 先检查当前 peer：P50 合格就保持不动；
+P50 高于 165ms 就自动换 peer 并直接检查新 peer 的一分钟；P50 高于 30 秒则自动
+fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运行脚本。
+
+可用环境变量覆盖默认值：`HL_PEER_GUARD_MEASUREMENT_SECONDS`、
+`HL_PEER_GUARD_WARMUP_SECONDS`、`HL_PEER_GUARD_ACCEPT_P50_MS`、
+`HL_PEER_GUARD_FRESH_DEPLOY_P50_MS`、`HL_PEER_GUARD_DEPLOY_SCRIPT`、
+`HL_PEER_GUARD_MINIMUM_SAMPLES`、
+`HL_PEER_GUARD_MAX_SAMPLE_GAP_SECONDS` 和 `HL_PEER_GUARD_CHECK_TIMEOUT_SECONDS`。
+若临时禁用初始和每小时检查，设置 `HL_PEER_GUARD_ENABLED=0`；只跳过部署时的
+初始检查、但继续安装小时巡检时，设置 `HL_PEER_GUARD_DEPLOY_CHECK=0`。
 
 下面的 20-peer 探索程序默认在它调用 `deploy_node.sh` 时设置
 `HL_PEER_GUARD_ENABLED=0`，防止正常节点策略提前筛掉实验目标。
@@ -67,7 +88,7 @@ live ABCI 数据的 peer，等待 node 追到稳态，再采集固定时长的 `
    首次清理可从网络重建的 ABCI/EVM 运行状态并重启 node；确认这次网络 bootstrap
    已追到实时后，可创建 `hyperliquid_data/.network_bootstrap_verified` 标记。后续轮次
    会保留运行中的可信同步状态，仅关闭当前 outbound TCP/4001 会话来选择新 peer；
-   node、orderbook、pruner、peer-recorder、镜像以及 `node/data` 下的行情输出都会
+   node、orderbook、pruner、peer-guard、镜像以及 `node/data` 下的行情输出都会
    保留。若需要忽略标记再次全量重建，可额外设置
    `HL_DEPLOY_FORCE_FRESH_STATE=1`。
 2. 从 `node_abci_peer_sessions` 等待本次部署后的 live ABCI peer。

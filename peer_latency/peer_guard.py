@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Keep the normal Hyperliquid node on a low-latency live ABCI peer.
+"""Record and keep the Hyperliquid node on a low-latency live ABCI peer.
 
-The deployment command uses ``deploy`` as a blocking admission gate.  A user
-systemd timer runs ``hourly`` for continuous re-evaluation.  Both commands only
-close the current outbound TCP/4001 socket; they never restart the node or the
-orderbook service.
+The ``record`` command continuously associates peer greetings with the first
+subsequent fast block. Only a fresh node deployment receives five minutes of
+free catch-up. Every normal check uses the latest complete, unfiltered minute:
+low latency is accepted, moderate latency rotates the live peer, and extreme
+latency starts a full fresh deployment before checking again.
 """
 
 from __future__ import annotations
@@ -13,16 +14,18 @@ import argparse
 import calendar
 import csv
 import fcntl
+import hashlib
 import json
 import math
 import os
 import re
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
@@ -32,10 +35,13 @@ NS_PER_SECOND = 1_000_000_000
 NS_PER_MILLISECOND = 1_000_000
 DATE_FILE_RE = re.compile(r"^\d{8}$")
 IPV4_ENDPOINT_RE = re.compile(r"^(?P<host>\d{1,3}(?:\.\d{1,3}){3}):(?P<port>\d+)$")
+PEER_GREETING_RE = re.compile(
+    r"successfully received greeting from peer,\s*"
+    r"send_abci=(true|false)\s+Ip\(([^)]+)\)"
+)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 NODE_DIR = SCRIPT_DIR.parent
-WORKSPACE_DIR = NODE_DIR.parent
 
 
 class GuardError(RuntimeError):
@@ -78,6 +84,42 @@ def parse_utc_ns(value: str) -> int:
     return whole_seconds * NS_PER_SECOND + int(fraction[:9].ljust(9, "0") or "0")
 
 
+def utc_date_key(timestamp_ns: int) -> str:
+    seconds = timestamp_ns // NS_PER_SECOND
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y%m%d")
+
+
+@dataclass(frozen=True)
+class PeerEvent:
+    event_id: str
+    connected_at: str
+    connected_at_ns: int
+    peer_ip: str
+    container_id: str
+
+
+def parse_peer_event(log_record: Dict[str, Any], container_id: str) -> Optional[PeerEvent]:
+    message = log_record.get("log")
+    docker_time = log_record.get("time")
+    if not isinstance(message, str) or not isinstance(docker_time, str):
+        return None
+    match = PEER_GREETING_RE.search(message)
+    if not match or match.group(1) != "false":
+        return None
+
+    connected_at_ns = parse_utc_ns(docker_time)
+    peer_ip = match.group(2)
+    identity = "\0".join((container_id, docker_time, peer_ip, "send_abci=false"))
+    event_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+    return PeerEvent(
+        event_id=event_id,
+        connected_at=docker_time,
+        connected_at_ns=connected_at_ns,
+        peer_ip=peer_ip,
+        container_id=container_id,
+    )
+
+
 def env_float(name: str, default: float) -> float:
     raw = os.environ.get(name)
     value = default if raw is None else float(raw)
@@ -97,41 +139,33 @@ def env_int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class GuardConfig:
     data_dir: Path
-    gossip_config: Path
-    baseline_summaries_dir: Path
     summary_dir: Path
     compose_file: Path
+    deploy_script: Path
     lock_path: Path
-    stability_seconds: float
-    stability_p50_ms: float
-    stability_min_samples: int
+    minimum_samples: int
+    warmup_seconds: float
     measurement_seconds: float
     accept_p50_ms: float
+    fresh_deploy_p50_ms: float
     max_sample_gap_seconds: float
     sample_freshness_seconds: float
     peer_wait_seconds: float
-    stability_wait_seconds: float
     measurement_grace_seconds: float
-    deployment_timeout_seconds: float
-    minimum_session_age_seconds: float
-    hourly_minimum_interval_seconds: float
+    check_timeout_seconds: float
     poll_seconds: float
+
+    def __post_init__(self) -> None:
+        if self.fresh_deploy_p50_ms <= self.accept_p50_ms:
+            raise GuardError(
+                "fresh-deploy latency threshold must be greater than the "
+                "accepted-peer threshold"
+            )
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
         return cls(
             data_dir=Path(os.environ.get("HL_DATA_DIR", NODE_DIR / "data")),
-            gossip_config=Path(
-                os.environ.get(
-                    "HL_GOSSIP_CONFIG", WORKSPACE_DIR / "override_gossip_config.json"
-                )
-            ),
-            baseline_summaries_dir=Path(
-                os.environ.get(
-                    "HL_PEER_GUARD_BASELINE_SUMMARIES_DIR",
-                    SCRIPT_DIR / "analysis" / "summaries",
-                )
-            ),
             summary_dir=Path(
                 os.environ.get(
                     "HL_PEER_GUARD_SUMMARY_DIR",
@@ -141,18 +175,23 @@ class GuardConfig:
             compose_file=Path(
                 os.environ.get("HL_PEER_GUARD_COMPOSE_FILE", NODE_DIR / "docker-compose.yml")
             ),
+            deploy_script=Path(
+                os.environ.get("HL_PEER_GUARD_DEPLOY_SCRIPT", NODE_DIR / "deploy_node.sh")
+            ),
             lock_path=Path(
                 os.environ.get(
                     "HL_PEER_GUARD_LOCK_PATH", "/tmp/hyperliquid-peer-guard.lock"
                 )
             ),
-            stability_seconds=env_float("HL_PEER_GUARD_STABILITY_SECONDS", 60.0),
-            stability_p50_ms=env_float("HL_PEER_GUARD_STABILITY_P50_MS", 400.0),
-            stability_min_samples=env_int("HL_PEER_GUARD_STABILITY_MIN_SAMPLES", 30),
+            minimum_samples=env_int("HL_PEER_GUARD_MINIMUM_SAMPLES", 30),
+            warmup_seconds=env_float("HL_PEER_GUARD_WARMUP_SECONDS", 300.0),
             measurement_seconds=env_float(
-                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 600.0
+                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 60.0
             ),
             accept_p50_ms=env_float("HL_PEER_GUARD_ACCEPT_P50_MS", 165.0),
+            fresh_deploy_p50_ms=env_float(
+                "HL_PEER_GUARD_FRESH_DEPLOY_P50_MS", 30_000.0
+            ),
             max_sample_gap_seconds=env_float(
                 "HL_PEER_GUARD_MAX_SAMPLE_GAP_SECONDS", 5.0
             ),
@@ -160,20 +199,11 @@ class GuardConfig:
                 "HL_PEER_GUARD_SAMPLE_FRESHNESS_SECONDS", 15.0
             ),
             peer_wait_seconds=env_float("HL_PEER_GUARD_PEER_WAIT_SECONDS", 900.0),
-            stability_wait_seconds=env_float(
-                "HL_PEER_GUARD_STABILITY_WAIT_SECONDS", 1800.0
-            ),
             measurement_grace_seconds=env_float(
                 "HL_PEER_GUARD_MEASUREMENT_GRACE_SECONDS", 180.0
             ),
-            deployment_timeout_seconds=env_float(
-                "HL_PEER_GUARD_DEPLOYMENT_TIMEOUT_SECONDS", 21600.0
-            ),
-            minimum_session_age_seconds=env_float(
-                "HL_PEER_GUARD_MINIMUM_SESSION_AGE_SECONDS", 1800.0
-            ),
-            hourly_minimum_interval_seconds=env_float(
-                "HL_PEER_GUARD_HOURLY_MINIMUM_INTERVAL_SECONDS", 3300.0
+            check_timeout_seconds=env_float(
+                "HL_PEER_GUARD_CHECK_TIMEOUT_SECONDS", 21600.0
             ),
             poll_seconds=env_float("HL_PEER_GUARD_POLL_SECONDS", 2.0),
         )
@@ -236,19 +266,6 @@ class PeerContext:
     container_id: str
     node_pid: int
     session: PeerSession
-
-
-@dataclass(frozen=True)
-class GateResult:
-    first_height: int
-    last_height: int
-    started_at: str
-    finished_at: str
-    started_ns: int
-    finished_ns: int
-    duration_seconds: float
-    count: int
-    p50_ms: float
 
 
 def json_date_paths(directory: Path) -> List[Path]:
@@ -327,6 +344,274 @@ def load_sessions(session_dir: Path) -> List[PeerSession]:
                     continue
     sessions.sort(key=lambda item: (item.connected_at_ns, item.first_height, item.event_id))
     return sessions
+
+
+class DockerLogScanner:
+    """Poll node json-file logs while surviving rotation and container recreation."""
+
+    def __init__(self, containers_dir: Path, project: str, service: str) -> None:
+        self.containers_dir = containers_dir
+        self.project = project
+        self.service = service
+        self.offsets: Dict[Tuple[str, int, int], int] = {}
+
+    def _node_container_dirs(self) -> Iterable[Path]:
+        try:
+            candidates = list(self.containers_dir.iterdir())
+        except (FileNotFoundError, PermissionError) as exc:
+            log(f"cannot inspect Docker container metadata: {exc}")
+            return []
+
+        matches: List[Path] = []
+        for container_dir in candidates:
+            config_path = container_dir / "config.v2.json"
+            try:
+                with config_path.open("r", encoding="utf-8") as handle:
+                    config = json.load(handle)
+                labels = config.get("Config", {}).get("Labels") or {}
+            except (FileNotFoundError, PermissionError, json.JSONDecodeError, OSError):
+                continue
+            if (
+                labels.get("com.docker.compose.project") == self.project
+                and labels.get("com.docker.compose.service") == self.service
+            ):
+                matches.append(container_dir)
+        return matches
+
+    @staticmethod
+    def _rotation_order(path: Path) -> Tuple[int, int]:
+        # Docker rotates foo-json.log -> .1 -> .2. Read the largest suffix first.
+        name = path.name
+        if name.endswith("-json.log"):
+            return (1, 0)
+        suffix = name.rsplit(".", 1)[-1]
+        if suffix.isdigit():
+            return (0, -int(suffix))
+        return (0, 0)
+
+    def _log_paths(self, container_dir: Path) -> List[Path]:
+        container_id = container_dir.name
+        paths = [
+            path
+            for path in container_dir.glob(f"{container_id}-json.log*")
+            if not path.name.endswith(".gz")
+        ]
+        return sorted(paths, key=self._rotation_order)
+
+    def scan(self) -> List[PeerEvent]:
+        events: List[PeerEvent] = []
+        for container_dir in self._node_container_dirs():
+            container_id = container_dir.name
+            for path in self._log_paths(container_dir):
+                try:
+                    stat_result = path.stat()
+                except (FileNotFoundError, PermissionError, OSError):
+                    continue
+                cursor_key = (container_id, stat_result.st_dev, stat_result.st_ino)
+                offset = self.offsets.get(cursor_key, 0)
+                if stat_result.st_size < offset:
+                    offset = 0
+                try:
+                    with path.open("rb") as handle:
+                        handle.seek(offset)
+                        while True:
+                            line_start = handle.tell()
+                            line = handle.readline()
+                            if not line:
+                                break
+                            if not line.endswith(b"\n"):
+                                handle.seek(line_start)
+                                break
+                            try:
+                                record = json.loads(line)
+                                event = parse_peer_event(record, container_id)
+                            except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+                                event = None
+                            if event is not None:
+                                events.append(event)
+                        self.offsets[cursor_key] = handle.tell()
+                except (FileNotFoundError, PermissionError, OSError):
+                    continue
+        return events
+
+
+class FastBlockMatcher:
+    """Incrementally find the first complete fast-block record after an event."""
+
+    def __init__(self, fast_block_dir: Path) -> None:
+        self.fast_block_dir = fast_block_dir
+        self.positions: Dict[str, Dict[str, int]] = {}
+
+    def _candidate_files(self, event: PeerEvent) -> List[Path]:
+        event_date = utc_date_key(event.connected_at_ns)
+        try:
+            paths = list(self.fast_block_dir.iterdir())
+        except (FileNotFoundError, PermissionError):
+            return []
+        return sorted(
+            path
+            for path in paths
+            if path.is_file()
+            and DATE_FILE_RE.fullmatch(path.name)
+            and path.name >= event_date
+        )
+
+    def find(self, event: PeerEvent) -> Optional[Dict[str, Any]]:
+        event_positions = self.positions.setdefault(event.event_id, {})
+        for path in self._candidate_files(event):
+            path_key = str(path)
+            offset = event_positions.get(path_key, 0)
+            try:
+                size = path.stat().st_size
+                if size < offset:
+                    offset = 0
+                with path.open("rb") as handle:
+                    handle.seek(offset)
+                    while True:
+                        line_start = handle.tell()
+                        line = handle.readline()
+                        if not line:
+                            break
+                        if not line.endswith(b"\n"):
+                            handle.seek(line_start)
+                            break
+                        event_positions[path_key] = handle.tell()
+                        try:
+                            record = json.loads(line)
+                            begin_time = str(record["begin_block_wall_time"])
+                            begin_ns = parse_utc_ns(begin_time)
+                            height = int(record["height"])
+                        except (
+                            json.JSONDecodeError,
+                            KeyError,
+                            TypeError,
+                            ValueError,
+                            UnicodeDecodeError,
+                        ):
+                            continue
+                        if begin_ns >= event.connected_at_ns:
+                            return {
+                                "height": height,
+                                "begin_block_wall_time": begin_time,
+                            }
+                    event_positions[path_key] = handle.tell()
+            except (FileNotFoundError, PermissionError, OSError):
+                continue
+        return None
+
+    def forget(self, event_id: str) -> None:
+        self.positions.pop(event_id, None)
+
+
+class PeerSessionJournal:
+    """Append deduplicated peer-to-first-block boundaries for latency attribution."""
+
+    def __init__(self, output_dir: Path, owner_uid: int, owner_gid: int) -> None:
+        self.output_dir = output_dir
+        self.owner_uid = owner_uid
+        self.owner_gid = owner_gid
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.output_dir, 0o755)
+        self._chown(self.output_dir)
+        self.known_event_ids = self._load_known_event_ids()
+
+    def _chown(self, path: Path) -> None:
+        try:
+            os.chown(path, self.owner_uid, self.owner_gid)
+        except PermissionError:
+            pass
+
+    def _load_known_event_ids(self) -> set[str]:
+        known: set[str] = set()
+        for path in json_date_paths(self.output_dir):
+            try:
+                source = path.open("r", encoding="utf-8")
+            except (FileNotFoundError, PermissionError, OSError):
+                continue
+            with source:
+                for line in source:
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    event_id = record.get("event_id") if isinstance(record, dict) else None
+                    if isinstance(event_id, str):
+                        known.add(event_id)
+        return known
+
+    def append(self, event: PeerEvent, first_block: Dict[str, Any]) -> Dict[str, Any]:
+        record = {
+            "schema_version": 1,
+            "event_id": event.event_id,
+            "connected_at": event.connected_at,
+            "connected_at_ns": event.connected_at_ns,
+            "peer_ip": event.peer_ip,
+            "send_abci": False,
+            "mode": "live_abci",
+            "container_id": event.container_id,
+            "first_height": first_block["height"],
+            "first_begin_block_wall_time": first_block["begin_block_wall_time"],
+            "first_begin_block_wall_time_ns": parse_utc_ns(
+                str(first_block["begin_block_wall_time"])
+            ),
+            "boundary_method": "first_fast_block_at_or_after_peer_greeting",
+            "recorded_at": utc_iso(),
+        }
+        output_path = self.output_dir / utc_date_key(event.connected_at_ns)
+        payload = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+        descriptor = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.chmod(output_path, 0o644)
+        self._chown(output_path)
+        self.known_event_ids.add(event.event_id)
+        return record
+
+
+class PeerSessionRecorder:
+    def __init__(
+        self,
+        scanner: DockerLogScanner,
+        matcher: FastBlockMatcher,
+        journal: PeerSessionJournal,
+    ) -> None:
+        self.scanner = scanner
+        self.matcher = matcher
+        self.journal = journal
+        self.pending: Dict[str, PeerEvent] = {}
+
+    def poll(self) -> List[Dict[str, Any]]:
+        for event in self.scanner.scan():
+            if event.event_id in self.journal.known_event_ids or event.event_id in self.pending:
+                continue
+            self.pending[event.event_id] = event
+            log(
+                "detected live ABCI peer "
+                f"peer_ip={event.peer_ip} connected_at={event.connected_at} "
+                f"container={event.container_id[:12]}"
+            )
+
+        written: List[Dict[str, Any]] = []
+        for event_id, event in sorted(
+            list(self.pending.items()), key=lambda item: item[1].connected_at_ns
+        ):
+            first_block = self.matcher.find(event)
+            if first_block is None:
+                continue
+            record = self.journal.append(event, first_block)
+            written.append(record)
+            del self.pending[event_id]
+            self.matcher.forget(event_id)
+            log(
+                "recorded live ABCI peer session "
+                f"peer_ip={event.peer_ip} first_height={first_block['height']} "
+                f"first_begin_block_wall_time={first_block['begin_block_wall_time']}"
+            )
+        return written
 
 
 def linear_quantile(sorted_values: Sequence[float], probability: float) -> float:
@@ -414,6 +699,7 @@ class SummaryJournal:
         "sequence",
         "trigger",
         "decision",
+        "action",
         "peer_ip",
         "session_event_id",
         "connected_at",
@@ -434,8 +720,8 @@ class SummaryJournal:
         "max_sample_gap_seconds",
         "over_accept_threshold_count",
         "over_accept_threshold_percent",
-        "over_stability_threshold_count",
-        "over_stability_threshold_percent",
+        "over_fresh_deploy_threshold_count",
+        "over_fresh_deploy_threshold_percent",
     )
 
     def __init__(self, directory: Path, config: GuardConfig) -> None:
@@ -458,30 +744,22 @@ class SummaryJournal:
             raise GuardError(f"invalid automatic peer summary: {self.json_path}")
         return [item for item in observations if isinstance(item, dict)]
 
-    def latest_decision(self, peer_ip: str) -> Optional[str]:
-        for item in reversed(self.observations):
-            if item.get("peer_ip") == peer_ip:
-                decision = item.get("decision")
-                return str(decision) if decision in ("accepted", "rejected") else None
-        return None
-
-    def latest_for_session(self, event_id: str) -> Optional[Dict[str, Any]]:
-        for item in reversed(self.observations):
-            if item.get("session_event_id") == event_id:
-                return item
-        return None
-
     def append(self, observation: Dict[str, Any]) -> Dict[str, Any]:
         record = {"sequence": len(self.observations) + 1, **observation}
         self.observations.append(record)
         self.write()
         return record
 
+    def latest_observation(self) -> Optional[Dict[str, Any]]:
+        return self.observations[-1] if self.observations else None
+
     def write(self) -> None:
         accepted = sum(item.get("decision") == "accepted" for item in self.observations)
         rejected = sum(item.get("decision") == "rejected" for item in self.observations)
+        peer_switches = sum(item.get("action") == "switch_peer" for item in self.observations)
+        fresh_deploys = sum(item.get("action") == "fresh_deploy" for item in self.observations)
         summary = {
-            "schema_version": 1,
+            "schema_version": 5,
             "updated_at": utc_iso(),
             "metric": {
                 "name": "node_ingress",
@@ -489,16 +767,20 @@ class SummaryJournal:
                 "units": "milliseconds",
             },
             "policy": {
-                "deployment_unknown_stability_seconds": self.config.stability_seconds,
-                "deployment_unknown_stability_p50_ms": self.config.stability_p50_ms,
+                "warmup_seconds": self.config.warmup_seconds,
                 "measurement_seconds": self.config.measurement_seconds,
                 "accept_p50_ms": self.config.accept_p50_ms,
-                "hourly_minimum_session_age_seconds": self.config.minimum_session_age_seconds,
+                "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
+                "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
+                "warmup_only_after_fresh_deploy": True,
+                "retry_after_rejection": True,
             },
             "observation_count": len(self.observations),
             "accepted_count": accepted,
             "rejected_count": rejected,
+            "peer_switch_count": peer_switches,
+            "fresh_deploy_count": fresh_deploys,
             "observations": self.observations,
         }
         atomic_write(
@@ -515,80 +797,26 @@ class SummaryJournal:
         for item in self.observations:
             measurement = item["measurement"]
             latency = item["node_ingress_ms"]
-            writer.writerow(
-                {
-                    "sequence": item["sequence"],
-                    "trigger": item["trigger"],
-                    "decision": item["decision"],
-                    "peer_ip": item["peer_ip"],
-                    "session_event_id": item["session_event_id"],
-                    "connected_at": item["connected_at"],
-                    "evaluated_at": item["evaluated_at"],
-                    "measurement_started_at": measurement["started_at"],
-                    "measurement_finished_at": measurement["finished_at"],
-                    "measurement_duration_seconds": measurement["duration_seconds"],
-                    "first_height": measurement["first_height"],
-                    "last_height": measurement["last_height"],
-                    **latency,
-                    "max_sample_gap_seconds": measurement["max_sample_gap_seconds"],
-                }
-            )
+            row = {
+                "sequence": item["sequence"],
+                "trigger": item["trigger"],
+                "decision": item["decision"],
+                "action": item.get("action", ""),
+                "peer_ip": item["peer_ip"],
+                "session_event_id": item["session_event_id"],
+                "connected_at": item["connected_at"],
+                "evaluated_at": item["evaluated_at"],
+                "measurement_started_at": measurement["started_at"],
+                "measurement_finished_at": measurement["finished_at"],
+                "measurement_duration_seconds": measurement["duration_seconds"],
+                "first_height": measurement["first_height"],
+                "last_height": measurement["last_height"],
+                **latency,
+                "max_sample_gap_seconds": measurement["max_sample_gap_seconds"],
+            }
+            writer.writerow({field: row.get(field, "") for field in self.CSV_FIELDS})
         rows.append(output.getvalue())
         atomic_write(self.csv_path, "".join(rows))
-
-
-class BaselineCatalog:
-    """Known experiment peers; non-reserved entries are a fixed reject set."""
-
-    def __init__(self, summaries_dir: Path) -> None:
-        self.peer_ips: set[str] = set()
-        try:
-            paths = sorted(summaries_dir.glob("run_*/summary.json"))
-        except OSError:
-            paths = []
-        for path in paths:
-            try:
-                with path.open("r", encoding="utf-8") as source:
-                    value = json.load(source)
-            except (OSError, json.JSONDecodeError):
-                continue
-            peers = value.get("peers", []) if isinstance(value, dict) else []
-            for peer in peers:
-                if isinstance(peer, dict) and isinstance(peer.get("peer_ip"), str):
-                    self.peer_ips.add(peer["peer_ip"])
-
-
-def load_reserved_peers(path: Path) -> set[str]:
-    try:
-        with path.open("r", encoding="utf-8") as source:
-            value = json.load(source)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise GuardError(f"cannot read gossip config {path}: {exc}") from exc
-    peers = value.get("reserved_peer_ips") if isinstance(value, dict) else None
-    if not isinstance(peers, list) or not all(isinstance(item, str) for item in peers):
-        raise GuardError(f"invalid reserved_peer_ips in {path}")
-    return set(peers)
-
-
-def classify_peer(
-    peer_ip: str,
-    reserved: set[str],
-    baseline_known: set[str],
-    previous_decision: Optional[str],
-) -> str:
-    """Classify a deployment peer without conflating fixed and live summaries."""
-    # A recent failed ten-minute measurement overrides even a reserved entry;
-    # otherwise a degraded reserved peer could be selected forever after each
-    # forced reconnect.  A reserved peer with no such failure remains trusted.
-    if previous_decision == "rejected":
-        return "rejected"
-    if peer_ip in reserved:
-        return "reserved"
-    if peer_ip in baseline_known:
-        return "rejected"
-    if previous_decision == "accepted":
-        return "accepted"
-    return "unknown"
 
 
 class NodeNetwork:
@@ -624,7 +852,11 @@ class NodeNetwork:
     def node_identity(self) -> Tuple[str, int]:
         if self._cached_identity is not None:
             _, cached_pid = self._cached_identity
-            if Path(f"/proc/{cached_pid}/ns/net").exists():
+            namespace = f"/proc/{cached_pid}/ns/net"
+            live = self._run(
+                self.host_prefix + ["test", "-e", namespace], check=False
+            )
+            if live.returncode == 0:
                 return self._cached_identity
             self._cached_identity = None
         compose = self.docker_prefix + [
@@ -653,6 +885,9 @@ class NodeNetwork:
             raise GuardError("node container has no live network namespace")
         self._cached_identity = (container_id, node_pid)
         return self._cached_identity
+
+    def invalidate_identity(self) -> None:
+        self._cached_identity = None
 
     def peer_ip(self, node_pid: int) -> Optional[str]:
         command = self.host_prefix + [
@@ -710,8 +945,6 @@ class PeerGuard:
         self.config = config
         self.fast_block_dir = config.data_dir / "node_fast_block_times"
         self.session_dir = config.data_dir / "node_abci_peer_sessions"
-        self.reserved = load_reserved_peers(config.gossip_config)
-        self.baseline = BaselineCatalog(config.baseline_summaries_dir)
         self.journal = SummaryJournal(config.summary_dir, config)
         self.network = NodeNetwork(config.compose_file)
 
@@ -747,11 +980,8 @@ class PeerGuard:
         current = self.current_context()
         return current is not None and current.session.event_id == expected.session.event_id
 
-    def recent_blocks(self, context: PeerContext, seconds: float) -> List[FastBlock]:
-        lower = max(
-            context.session.first_begin_ns,
-            time.time_ns() - round((seconds + self.config.max_sample_gap_seconds) * NS_PER_SECOND),
-        )
+    def blocks_since(self, context: PeerContext, lower_ns: int) -> List[FastBlock]:
+        lower = max(context.session.first_begin_ns, lower_ns)
         return [
             block
             for block in load_blocks_since(self.fast_block_dir, lower)
@@ -763,48 +993,30 @@ class PeerGuard:
         age = (time.time_ns() - block.begin_ns) / NS_PER_SECOND
         return -2.0 <= age <= self.config.sample_freshness_seconds
 
-    def wait_for_stability(self, context: PeerContext, deadline: float) -> Optional[GateResult]:
-        stability_deadline = min(
-            deadline, time.monotonic() + self.config.stability_wait_seconds
+    def wait_for_warmup(self, context: PeerContext, deadline: float) -> bool:
+        warmup_finished_at = min(
+            deadline, time.monotonic() + self.config.warmup_seconds
         )
-        next_status = 0.0
-        while time.monotonic() < stability_deadline:
+        log(
+            f"peer {context.peer_ip} reset: allowing "
+            f"{self.config.warmup_seconds:g}s of free block catch-up"
+        )
+        next_status = time.monotonic() + 60.0
+        while time.monotonic() < warmup_finished_at:
             if not self.context_is_current(context):
-                return None
-            blocks = self.recent_blocks(context, self.config.stability_seconds)
-            window = exact_trailing_window(blocks, self.config.stability_seconds)
-            if window is not None and self.fresh(window[-1]):
-                gap = max_gap_seconds(window)
-                stats = summarize(window, (self.config.stability_p50_ms,))
-                if (
-                    len(window) >= self.config.stability_min_samples
-                    and gap <= self.config.max_sample_gap_seconds
-                    and stats["p50_ms"] <= self.config.stability_p50_ms
-                ):
-                    return GateResult(
-                        first_height=window[0].height,
-                        last_height=window[-1].height,
-                        started_at=window[0].begin_block_wall_time,
-                        finished_at=window[-1].begin_block_wall_time,
-                        started_ns=window[0].begin_ns,
-                        finished_ns=window[-1].begin_ns,
-                        duration_seconds=(window[-1].begin_ns - window[0].begin_ns)
-                        / NS_PER_SECOND,
-                        count=len(window),
-                        p50_ms=float(stats["p50_ms"]),
-                    )
-            if time.monotonic() >= next_status:
-                p50_text = "unavailable"
-                if window:
-                    current_p50 = summarize(window, ())["p50_ms"]
-                    p50_text = f"{current_p50:.3f}ms"
-                log(f"waiting for {context.peer_ip} stability: trailing-1m p50={p50_text}")
-                next_status = time.monotonic() + 30.0
-            time.sleep(self.config.poll_seconds)
-        return None
+                return False
+            now = time.monotonic()
+            if now >= next_status:
+                remaining = max(0.0, warmup_finished_at - now)
+                log(f"peer {context.peer_ip} warm-up remaining: {remaining:.0f}s")
+                next_status = now + 60.0
+            time.sleep(min(self.config.poll_seconds, max(0.01, warmup_finished_at - now)))
+        if time.monotonic() >= deadline:
+            raise GuardError("peer check timed out during the warm-up period")
+        return self.context_is_current(context)
 
-    def collect_after_gate(
-        self, context: PeerContext, gate: GateResult, deadline: float
+    def wait_for_measurement(
+        self, context: PeerContext, deadline: float
     ) -> Optional[List[FastBlock]]:
         measurement_deadline = min(
             deadline,
@@ -812,69 +1024,82 @@ class PeerGuard:
             + self.config.measurement_seconds
             + self.config.measurement_grace_seconds,
         )
-        first_sample_ns: Optional[int] = None
         next_status = 0.0
         while time.monotonic() < measurement_deadline:
             if not self.context_is_current(context):
                 return None
-            blocks = [
-                block
-                for block in load_blocks_since(self.fast_block_dir, gate.finished_ns + 1)
-                if block.height >= context.session.first_height
-                and block.begin_ns > gate.finished_ns
-            ]
-            if blocks and first_sample_ns is None:
-                first_sample_ns = blocks[0].begin_ns
-            if blocks and max_gap_seconds(blocks) > self.config.max_sample_gap_seconds:
-                raise GuardError(
-                    f"{context.peer_ip} measurement has a sample gap greater than "
-                    f"{self.config.max_sample_gap_seconds:g}s"
-                )
+            blocks = self.blocks_since(context, context.session.first_begin_ns)
+            window = exact_trailing_window(blocks, self.config.measurement_seconds)
+            candidates = blocks if window is None else window
+            gap = max_gap_seconds(candidates)
+            duration = 0.0
+            if blocks:
+                duration = (blocks[-1].begin_ns - blocks[0].begin_ns) / NS_PER_SECOND
             if (
-                blocks
-                and first_sample_ns is not None
-                and blocks[-1].begin_ns - first_sample_ns
-                >= round(self.config.measurement_seconds * NS_PER_SECOND)
-                and self.fresh(blocks[-1])
+                window is not None
+                and len(window) >= self.config.minimum_samples
+                and gap <= self.config.max_sample_gap_seconds
+                and self.fresh(window[-1])
             ):
-                return blocks
+                return window
+
             if time.monotonic() >= next_status:
-                duration = 0.0
-                if blocks:
-                    duration = (blocks[-1].begin_ns - blocks[0].begin_ns) / NS_PER_SECOND
+                distribution_text = "unavailable"
+                if candidates:
+                    current_stats = summarize(candidates, ())
+                    distribution_text = (
+                        f"p50={current_stats['p50_ms']:.3f}ms "
+                        f"mean={current_stats['mean_ms']:.3f}ms"
+                    )
                 log(
-                    f"monitoring unknown peer {context.peer_ip}: "
-                    f"{duration:.1f}/{self.config.measurement_seconds:g}s"
+                    f"waiting for {context.peer_ip} latest unfiltered window: "
+                    f"{min(duration, self.config.measurement_seconds):.1f}/"
+                    f"{self.config.measurement_seconds:g}s "
+                    f"{distribution_text} max_gap={gap:.3f}s"
                 )
-                next_status = time.monotonic() + 60.0
+                next_status = time.monotonic() + 30.0
             time.sleep(self.config.poll_seconds)
-        raise GuardError(f"{context.peer_ip} did not produce a continuous measurement window")
+        raise GuardError(
+            f"{context.peer_ip} did not produce a continuous "
+            f"{self.config.measurement_seconds:g}s measurement window"
+        )
 
     def observation(
         self,
         trigger: str,
         context: PeerContext,
         blocks: Sequence[FastBlock],
-        gate: Optional[GateResult] = None,
     ) -> Dict[str, Any]:
         stats = summarize(blocks, ())
         values_ms = [block.ingress_ns / NS_PER_MILLISECOND for block in blocks]
         over_accept = sum(value > self.config.accept_p50_ms for value in values_ms)
-        over_stability = sum(value > self.config.stability_p50_ms for value in values_ms)
+        over_fresh_deploy = sum(
+            value > self.config.fresh_deploy_p50_ms for value in values_ms
+        )
         stats.update(
             {
                 "over_accept_threshold_count": over_accept,
                 "over_accept_threshold_percent": 100.0 * over_accept / len(values_ms),
-                "over_stability_threshold_count": over_stability,
-                "over_stability_threshold_percent": 100.0
-                * over_stability
+                "over_fresh_deploy_threshold_count": over_fresh_deploy,
+                "over_fresh_deploy_threshold_percent": 100.0
+                * over_fresh_deploy
                 / len(values_ms),
             }
         )
-        decision = "accepted" if stats["p50_ms"] <= self.config.accept_p50_ms else "rejected"
+        p50_ms = stats["p50_ms"]
+        if p50_ms <= self.config.accept_p50_ms:
+            decision = "accepted"
+            action = "keep_peer"
+        elif p50_ms > self.config.fresh_deploy_p50_ms:
+            decision = "rejected"
+            action = "fresh_deploy"
+        else:
+            decision = "rejected"
+            action = "switch_peer"
         record: Dict[str, Any] = {
             "trigger": trigger,
             "decision": decision,
+            "action": action,
             "peer_ip": context.peer_ip,
             "session_event_id": context.session.event_id,
             "connected_at": context.session.connected_at,
@@ -892,149 +1117,133 @@ class PeerGuard:
             "node_ingress_ms": stats,
             "thresholds": {
                 "accept_p50_ms": self.config.accept_p50_ms,
-                "stability_p50_ms": self.config.stability_p50_ms,
+                "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
             },
         }
-        if gate is not None:
-            record["stability_gate"] = asdict(gate)
         return self.journal.append(record)
 
-    def deploy(self) -> int:
-        overall_deadline = time.monotonic() + self.config.deployment_timeout_seconds
+    def run_fresh_deploy(self, deadline: float) -> None:
+        script = self.config.deploy_script
+        if not script.is_file() or not os.access(script, os.X_OK):
+            raise GuardError(f"fresh deployment script is not executable: {script}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GuardError("peer check timed out before the fresh deployment")
+
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "HL_DEPLOY_FORCE_FRESH_STATE": "1",
+                "HL_DEPLOY_RECREATE": "1",
+                "HL_PEER_GUARD_ENABLED": "1",
+                # This peer-guard process remains responsible for the post-deploy
+                # warm-up/check. Avoid a recursive initial guard inside deploy.
+                "HL_PEER_GUARD_DEPLOY_CHECK": "0",
+            }
+        )
+        log(
+            f"node_ingress P50 exceeded {self.config.fresh_deploy_p50_ms:g}ms; "
+            f"starting full fresh deployment via {script}"
+        )
+        try:
+            result = subprocess.run(
+                [str(script)],
+                cwd=str(script.parent),
+                env=environment,
+                check=False,
+                timeout=remaining,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GuardError(f"fresh deployment failed: {exc}") from exc
+        if result.returncode != 0:
+            raise GuardError(
+                f"fresh deployment exited with status {result.returncode}"
+            )
+        self.network.invalidate_identity()
+        log("full fresh deployment completed; starting the fresh-deploy warm-up")
+
+    def hourly(self, initial: bool = False) -> int:
+        overall_deadline = time.monotonic() + self.config.check_timeout_seconds
         minimum_connected_ns = 0
+        trigger = "deployment_initial" if initial else "hourly"
+        warmup_required = initial
+
         while time.monotonic() < overall_deadline:
             context = self.wait_for_context(overall_deadline, minimum_connected_ns)
             minimum_connected_ns = 0
-            peer_ip = context.peer_ip
-            previous_decision = self.journal.latest_decision(peer_ip)
-            classification = classify_peer(
-                peer_ip, self.reserved, self.baseline.peer_ips, previous_decision
-            )
-            if classification == "reserved":
-                log(f"accepted reserved peer {peer_ip} without delaying normal deployment")
-                return 0
-
-            if classification == "rejected":
-                source = "baseline summary" if peer_ip in self.baseline.peer_ips else "automatic summary"
-                log(f"rejecting known non-reserved peer {peer_ip} from {source}")
-                disconnected_at = time.time_ns()
-                self.network.close_peer(peer_ip)
-                minimum_connected_ns = disconnected_at - NS_PER_SECOND
-                time.sleep(self.config.poll_seconds)
-                continue
-            if classification == "accepted":
-                log(f"accepted previously measured peer {peer_ip}; hourly checks remain enabled")
-                return 0
-
-            log(
-                f"qualifying unknown peer {peer_ip}: require trailing 1m p50 <= "
-                f"{self.config.stability_p50_ms:g}ms, then monitor "
-                f"{self.config.measurement_seconds:g}s"
-            )
-            gate = self.wait_for_stability(context, overall_deadline)
-            if gate is None:
-                if not self.context_is_current(context):
-                    log(f"peer changed while waiting for {peer_ip} stability")
+            if warmup_required:
+                if not self.wait_for_warmup(context, overall_deadline):
+                    log(
+                        f"peer changed during fresh-deploy warm-up for "
+                        f"{context.peer_ip}; restarting the warm-up"
+                    )
                     continue
-                log(f"rejecting {peer_ip}: stability gate timed out")
-                disconnected_at = time.time_ns()
-                self.network.close_peer(peer_ip)
-                minimum_connected_ns = disconnected_at - NS_PER_SECOND
-                continue
+                log(f"peer {context.peer_ip} completed the free catch-up period")
+                warmup_required = False
+
             log(
-                f"{peer_ip} passed stability gate: p50={gate.p50_ms:.3f}ms; "
-                "starting unfiltered 10-minute window"
+                f"checking peer {context.peer_ip}: evaluating the latest complete "
+                f"{self.config.measurement_seconds:g}s node_ingress window"
             )
-            try:
-                blocks = self.collect_after_gate(context, gate, overall_deadline)
-            except GuardError as exc:
-                log(f"rejecting {peer_ip}: {exc}")
-                disconnected_at = time.time_ns()
-                self.network.close_peer(peer_ip)
-                minimum_connected_ns = disconnected_at - NS_PER_SECOND
-                continue
+            blocks = self.wait_for_measurement(context, overall_deadline)
             if blocks is None:
-                log(f"peer changed during {peer_ip} measurement; discarding the partial window")
+                log(
+                    f"peer changed while measuring {context.peer_ip}; "
+                    "checking the replacement without a catch-up delay"
+                )
+                warmup_required = False
                 continue
             if not self.context_is_current(context):
-                log(f"peer changed as {peer_ip} measurement finished; discarding the window")
+                log(
+                    f"peer changed after measuring {context.peer_ip}; "
+                    "checking the replacement without a catch-up delay"
+                )
+                warmup_required = False
                 continue
-            record = self.observation("deployment_unknown", context, blocks, gate)
+
+            record = self.observation(trigger, context, blocks)
+            mean = record["node_ingress_ms"]["mean_ms"]
             p50 = record["node_ingress_ms"]["p50_ms"]
             log(
-                f"recorded {peer_ip}: p50={p50:.3f}ms, decision={record['decision']}, "
-                f"summary={self.journal.json_path}"
+                f"recorded {context.peer_ip}: p50={p50:.3f}ms, "
+                f"mean={mean:.3f}ms, "
+                f"decision={record['decision']}, action={record['action']}"
             )
             if record["decision"] == "accepted":
                 return 0
+
+            if record["action"] == "fresh_deploy":
+                deployment_started_ns = time.time_ns()
+                self.run_fresh_deploy(overall_deadline)
+                minimum_connected_ns = deployment_started_ns - NS_PER_SECOND
+                warmup_required = True
+                trigger = "fresh_redeploy"
+                continue
+
             disconnected_at = time.time_ns()
-            self.network.close_peer(peer_ip)
-            minimum_connected_ns = disconnected_at - NS_PER_SECOND
-        raise GuardError("no acceptable peer was found before the deployment timeout")
-
-    def hourly(self) -> int:
-        context = self.current_context()
-        if context is None:
-            log("hourly check skipped: no recorded live ABCI peer is established")
-            return 0
-        peer_ip = context.peer_ip
-        previous_decision = self.journal.latest_decision(peer_ip)
-        classification = classify_peer(
-            peer_ip, self.reserved, self.baseline.peer_ips, previous_decision
-        )
-        if classification == "rejected":
-            log(f"hourly check rejected known non-reserved peer {peer_ip} immediately")
-            self.network.close_peer(peer_ip)
-            return 0
-
-        session_age = (time.time_ns() - context.session.connected_at_ns) / NS_PER_SECOND
-        if session_age < self.config.minimum_session_age_seconds:
+            closed = self.network.close_peer(context.peer_ip)
+            minimum_connected_ns = (
+                disconnected_at - NS_PER_SECOND if closed else 0
+            )
+            warmup_required = False
             log(
-                f"hourly check deferred for {peer_ip}: session age {session_age:.0f}s < "
-                f"{self.config.minimum_session_age_seconds:g}s"
+                "high-latency peer disconnected; waiting for the node to select "
+                "another peer, then checking one minute without a catch-up delay"
             )
-            return 0
+            time.sleep(self.config.poll_seconds)
 
-        previous = self.journal.latest_for_session(context.session.event_id)
-        if previous is not None:
-            previous_ns = parse_utc_ns(str(previous["evaluated_at"]))
-            elapsed = (time.time_ns() - previous_ns) / NS_PER_SECOND
-            if elapsed < self.config.hourly_minimum_interval_seconds:
-                log(f"hourly check already recorded this session {elapsed:.0f}s ago")
-                return 0
-
-        lookback = self.config.measurement_seconds + self.config.max_sample_gap_seconds
-        blocks = self.recent_blocks(context, lookback)
-        window = exact_trailing_window(blocks, self.config.measurement_seconds)
-        if window is None or len(window) < self.config.stability_min_samples:
-            raise GuardError(f"not enough fresh samples for {peer_ip}'s trailing 10-minute window")
-        if not self.fresh(window[-1]):
-            raise GuardError(f"latest fast-block sample for {peer_ip} is stale")
-        gap = max_gap_seconds(window)
-        if gap > self.config.max_sample_gap_seconds:
-            raise GuardError(
-                f"{peer_ip} trailing window has a {gap:.3f}s sample gap; refusing a biased result"
-            )
-        if not self.context_is_current(context):
-            log("hourly check discarded because the peer changed while samples were read")
-            return 0
-        record = self.observation("hourly", context, window)
-        p50 = record["node_ingress_ms"]["p50_ms"]
-        log(
-            f"hourly check recorded {peer_ip}: p50={p50:.3f}ms, "
-            f"decision={record['decision']}"
-        )
-        if record["decision"] == "rejected":
-            self.network.close_peer(peer_ip)
-        return 0
+        raise GuardError("no acceptable peer was found before the peer-check timeout")
 
     def status(self) -> int:
         context = self.current_context()
         value = {
             "current_peer": None if context is None else context.peer_ip,
             "session_event_id": None if context is None else context.session.event_id,
-            "reserved_peer_ips": sorted(self.reserved),
-            "baseline_known_peer_ips": sorted(self.baseline.peer_ips),
+            "warmup_seconds": self.config.warmup_seconds,
+            "measurement_seconds": self.config.measurement_seconds,
+            "accept_p50_ms": self.config.accept_p50_ms,
+            "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
+            "deploy_script": str(self.config.deploy_script),
             "automatic_observations": len(self.journal.observations),
             "summary_json": str(self.journal.json_path),
         }
@@ -1043,28 +1252,116 @@ class PeerGuard:
         return 0
 
 
+def recorder_environment() -> Tuple[Path, Path, Path, str, str, float, int, int]:
+    containers_dir = Path(os.environ.get("DOCKER_CONTAINERS_DIR", "/docker-containers"))
+    fast_block_dir = Path(
+        os.environ.get("HL_PEER_GUARD_FAST_BLOCK_DIR", "/fast-block-times")
+    )
+    session_dir = Path(os.environ.get("HL_PEER_GUARD_SESSION_DIR", "/peer-sessions"))
+    project = os.environ.get("COMPOSE_PROJECT", "hyperliquid-mainnet")
+    service = os.environ.get("NODE_SERVICE", "node")
+    poll_seconds = env_float(
+        "HL_PEER_GUARD_RECORD_POLL_SECONDS",
+        float(os.environ.get("POLL_SECONDS", "0.5")),
+    )
+    owner_uid = int(os.environ.get("OUTPUT_UID", "10000"))
+    owner_gid = int(os.environ.get("OUTPUT_GID", "10000"))
+    if owner_uid < 0 or owner_gid < 0:
+        raise GuardError("OUTPUT_UID and OUTPUT_GID must be non-negative")
+    return (
+        containers_dir,
+        fast_block_dir,
+        session_dir,
+        project,
+        service,
+        poll_seconds,
+        owner_uid,
+        owner_gid,
+    )
+
+
+def record_peer_sessions() -> int:
+    (
+        containers_dir,
+        fast_block_dir,
+        session_dir,
+        project,
+        service,
+        poll_seconds,
+        owner_uid,
+        owner_gid,
+    ) = recorder_environment()
+
+    session_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = session_dir / ".peer_guard_recorder.lock"
+    lock_descriptor = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(lock_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise GuardError(f"another peer session recorder holds {lock_path}") from exc
+
+        stop_requested = False
+
+        def request_stop(_signum: int, _frame: object) -> None:
+            nonlocal stop_requested
+            stop_requested = True
+
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+
+        recorder = PeerSessionRecorder(
+            DockerLogScanner(containers_dir, project, service),
+            FastBlockMatcher(fast_block_dir),
+            PeerSessionJournal(session_dir, owner_uid, owner_gid),
+        )
+        log(
+            "peer guard recorder started "
+            f"project={project} service={service} "
+            f"fast_block_dir={fast_block_dir} session_dir={session_dir}"
+        )
+        while not stop_requested:
+            recorder.poll()
+            time.sleep(poll_seconds)
+        log("peer guard recorder stopped")
+        return 0
+    finally:
+        os.close(lock_descriptor)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("deploy", "hourly", "status"))
+    parser.add_argument("command", choices=("hourly", "status", "record"))
+    parser.add_argument(
+        "--initial",
+        action="store_true",
+        help="mark an hourly check as the deployment-start check",
+    )
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.initial and args.command != "hourly":
+        raise SystemExit("--initial is valid only with the hourly command")
     try:
+        if args.command == "record":
+            return record_peer_sessions()
         config = GuardConfig.from_environment()
         config.lock_path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:
             flags = fcntl.LOCK_EX
-            if args.command == "hourly":
+            if args.command == "hourly" and not args.initial:
                 flags |= fcntl.LOCK_NB
             try:
                 fcntl.flock(descriptor, flags)
             except BlockingIOError:
-                log("hourly check skipped because a deployment qualification is active")
+                log("hourly check skipped because another peer check is active")
                 return 0
             guard = PeerGuard(config)
+            if args.command == "hourly":
+                return guard.hourly(initial=args.initial)
             return int(getattr(guard, args.command)())
         finally:
             os.close(descriptor)
