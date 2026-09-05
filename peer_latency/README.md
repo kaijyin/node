@@ -5,6 +5,7 @@
 `peer_guard.py` 已接入正常的 `deploy_node.sh`，与下面的批量探索实验互相独立。
 同一脚本的 `record` 模式由 Compose `peer-guard` sidecar 持续运行，负责从 node
 日志生成 `node_abci_peer_sessions`；唯一的检查模式 `hourly` 消费这些 session。
+`hourly` 是保留的命令及审计标签名称；实际检查频率由 systemd timer 控制，为每 15 分钟一次。
 默认策略如下：
 
 1. `deploy_node.sh` 在 node API 和 orderbook 就绪后执行一次检查。只有本次确实清空
@@ -23,13 +24,13 @@
    `deploy_node.sh`，清理可重建的 ABCI/EVM 状态并重新部署。部署脚本不递归启动另一
    个 guard；当前 guard 在部署完成后负责重新执行“5 分钟预热 + 1 分钟检查”。
 7. 以上过程持续到接受一个 peer 或达到默认 6 小时安全超时。部署完成后启用
-   `hyperliquid-peer-guard.timer`，以后每小时直接检查最近完整一分钟。
+   `hyperliquid-peer-guard.timer`，以后每 15 分钟直接检查最近完整一分钟。
+   timer 的启动等待和重复间隔均为 15 分钟，调度精度设为 1 秒。
 
-定时统计写入：
+定时统计只写入 JSON，不再生成重复的 CSV：
 
 ```text
 /home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.json
-/home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.csv
 ```
 
 每条记录包含触发来源、decision、action、peer IP、session event id、1 分钟起止时间和
@@ -65,8 +66,8 @@ fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运
 `HL_PEER_GUARD_FRESH_DEPLOY_P50_MS`、`HL_PEER_GUARD_DEPLOY_SCRIPT`、
 `HL_PEER_GUARD_MINIMUM_SAMPLES`、
 `HL_PEER_GUARD_MAX_SAMPLE_GAP_SECONDS` 和 `HL_PEER_GUARD_CHECK_TIMEOUT_SECONDS`。
-若临时禁用初始和每小时检查，设置 `HL_PEER_GUARD_ENABLED=0`；只跳过部署时的
-初始检查、但继续安装小时巡检时，设置 `HL_PEER_GUARD_DEPLOY_CHECK=0`。
+若临时禁用初始和定时检查，设置 `HL_PEER_GUARD_ENABLED=0`；只跳过部署时的
+初始检查、但继续安装每 15 分钟巡检时，设置 `HL_PEER_GUARD_DEPLOY_CHECK=0`。
 
 下面的 20-peer 探索程序默认在它调用 `deploy_node.sh` 时设置
 `HL_PEER_GUARD_ENABLED=0`，防止正常节点策略提前筛掉实验目标。

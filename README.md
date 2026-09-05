@@ -111,13 +111,13 @@ session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使
 连续 1 分钟稳态后为每个 peer 采集 15 分钟分布、直到完成 20 个唯一 peer，见
 [`peer_latency/README.md`](peer_latency/README.md)。
 
-正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每小时执行同一
+正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每 15 分钟执行同一
 检查。只有实际清空 ABCI/EVM 状态的 fresh deploy 才先自由追块 5 分钟；普通部署、
-每小时检查和换 peer 都直接使用当前 session 最近完整、连续、无过滤的 1 分钟
+定时检查和换 peer 都直接使用当前 session 最近完整、连续、无过滤的 1 分钟
 `node_ingress`。P50 不高于 165ms 就接受；高于 165ms、但不超过 30 秒时精确关闭
 当前 outbound TCP/4001，并对 node 自动选出的新 peer 直接检查 1 分钟。P50 高于
 30 秒则执行强制 fresh deploy，完成后重新执行“5 分钟预热 + 1 分钟检查”。巡检结果在
-`peer_latency/analysis/summaries/automatic_peer_guard/summary.{json,csv}`，详见
+`peer_latency/analysis/summaries/automatic_peer_guard/summary.json`（仅输出 JSON），详见
 [`peer_latency/README.md`](peer_latency/README.md#正常节点自动-peer-管理)。重连只
 关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。
 

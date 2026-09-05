@@ -361,7 +361,7 @@ while true; do
 done
 
 if [ "$PEER_GUARD_ENABLED" = "1" ]; then
-    log "Installing the hourly peer latency guard"
+    log "Installing the 15-minute peer latency guard"
     install -d -m 0755 "$USER_SYSTEMD_DIR"
     install -m 0644 \
         "${PEER_GUARD_SYSTEMD_DIR}/hyperliquid-peer-guard.service" \
@@ -382,7 +382,7 @@ if [ "$PEER_GUARD_ENABLED" = "1" ]; then
         /usr/bin/python3 -u "$PEER_GUARD_PATH" "${peer_guard_args[@]}"
     fi
 
-    log "Enabling hourly peer latency checks"
+    log "Enabling peer latency checks every 15 minutes"
     systemctl --user enable --now hyperliquid-peer-guard.timer
     systemctl --user restart hyperliquid-peer-guard.timer
 fi

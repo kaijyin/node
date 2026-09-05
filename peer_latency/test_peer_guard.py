@@ -1,3 +1,4 @@
+import configparser
 import json
 import os
 import subprocess
@@ -60,6 +61,17 @@ def config(root: Path) -> GuardConfig:
         check_timeout_seconds=21600,
         poll_seconds=2,
     )
+
+
+class TimerConfigurationTest(unittest.TestCase):
+    def test_systemd_timer_checks_every_fifteen_minutes(self) -> None:
+        path = Path(__file__).parent / "systemd" / "hyperliquid-peer-guard.timer"
+        unit = configparser.ConfigParser()
+        self.assertEqual(unit.read(path), [str(path)])
+        self.assertEqual(unit["Timer"]["OnActiveSec"], "15min")
+        self.assertEqual(unit["Timer"]["OnUnitActiveSec"], "15min")
+        self.assertEqual(unit["Timer"]["AccuracySec"], "1s")
+        self.assertEqual(unit["Timer"]["Unit"], "hyperliquid-peer-guard.service")
 
 
 class TimestampAndFileTest(unittest.TestCase):
@@ -446,7 +458,7 @@ class PeerGuardFlowTest(unittest.TestCase):
 
 
 class JournalAndNetworkTest(unittest.TestCase):
-    def test_journal_writes_json_and_csv(self) -> None:
+    def test_journal_writes_only_json_and_preserves_history(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             journal = SummaryJournal(root / "automatic", config(root))
@@ -459,7 +471,7 @@ class JournalAndNetworkTest(unittest.TestCase):
                     "over_fresh_deploy_threshold_percent": 0.0,
                 }
             )
-            journal.append(
+            record = journal.append(
                 {
                     "trigger": "hourly",
                     "decision": "accepted",
@@ -487,8 +499,20 @@ class JournalAndNetworkTest(unittest.TestCase):
             saved = json.loads((root / "automatic" / "summary.json").read_text())
             self.assertEqual(saved["schema_version"], 5)
             self.assertEqual(saved["observation_count"], 1)
-            csv_text = (root / "automatic" / "summary.csv").read_text()
-            self.assertIn("1.2.3.4", csv_text)
+            self.assertEqual(saved["observations"], [record])
+            reopened = SummaryJournal(root / "automatic", config(root))
+            self.assertEqual(reopened.latest_observation(), record)
+            next_record = reopened.append(
+                {key: value for key, value in record.items() if key != "sequence"}
+            )
+            saved = json.loads((root / "automatic" / "summary.json").read_text())
+            self.assertEqual(next_record["sequence"], 2)
+            self.assertEqual(saved["observation_count"], 2)
+            self.assertEqual(saved["observations"], [record, next_record])
+            self.assertEqual(
+                {path.name for path in (root / "automatic").iterdir()},
+                {"summary.json"},
+            )
 
     def test_socket_parser_returns_exact_outbound_peer(self) -> None:
         network = object.__new__(NodeNetwork)

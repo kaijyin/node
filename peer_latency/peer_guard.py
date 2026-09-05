@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import calendar
-import csv
 import fcntl
 import hashlib
 import json
@@ -695,39 +694,9 @@ def atomic_write(path: Path, payload: str) -> None:
 
 
 class SummaryJournal:
-    CSV_FIELDS = (
-        "sequence",
-        "trigger",
-        "decision",
-        "action",
-        "peer_ip",
-        "session_event_id",
-        "connected_at",
-        "evaluated_at",
-        "measurement_started_at",
-        "measurement_finished_at",
-        "measurement_duration_seconds",
-        "first_height",
-        "last_height",
-        "count",
-        "mean_ms",
-        "stdev_ms",
-        "p50_ms",
-        "p95_ms",
-        "p99_ms",
-        "min_ms",
-        "max_ms",
-        "max_sample_gap_seconds",
-        "over_accept_threshold_count",
-        "over_accept_threshold_percent",
-        "over_fresh_deploy_threshold_count",
-        "over_fresh_deploy_threshold_percent",
-    )
-
     def __init__(self, directory: Path, config: GuardConfig) -> None:
         self.directory = directory
         self.json_path = directory / "summary.json"
-        self.csv_path = directory / "summary.csv"
         self.config = config
         self.observations = self._load()
 
@@ -787,36 +756,6 @@ class SummaryJournal:
             self.json_path,
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
         )
-
-        rows: List[str] = []
-        from io import StringIO
-
-        output = StringIO()
-        writer = csv.DictWriter(output, fieldnames=self.CSV_FIELDS)
-        writer.writeheader()
-        for item in self.observations:
-            measurement = item["measurement"]
-            latency = item["node_ingress_ms"]
-            row = {
-                "sequence": item["sequence"],
-                "trigger": item["trigger"],
-                "decision": item["decision"],
-                "action": item.get("action", ""),
-                "peer_ip": item["peer_ip"],
-                "session_event_id": item["session_event_id"],
-                "connected_at": item["connected_at"],
-                "evaluated_at": item["evaluated_at"],
-                "measurement_started_at": measurement["started_at"],
-                "measurement_finished_at": measurement["finished_at"],
-                "measurement_duration_seconds": measurement["duration_seconds"],
-                "first_height": measurement["first_height"],
-                "last_height": measurement["last_height"],
-                **latency,
-                "max_sample_gap_seconds": measurement["max_sample_gap_seconds"],
-            }
-            writer.writerow({field: row.get(field, "") for field in self.CSV_FIELDS})
-        rows.append(output.getvalue())
-        atomic_write(self.csv_path, "".join(rows))
 
 
 class NodeNetwork:
