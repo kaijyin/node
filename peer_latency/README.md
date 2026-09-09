@@ -56,10 +56,36 @@ journalctl --user -u hyperliquid-peer-guard.service -n 100 --no-pager
 /home/ec2-user/hl/node/check_peer_now.sh
 ```
 
-脚本本身不关闭连接、不重启 node，也不清理本地状态，只会立即启动
+无参数时，脚本本身不关闭连接、不重启 node，也不清理本地状态，只会立即启动
 `hyperliquid-peer-guard.service`。peer guard 先检查当前 peer：P50 合格就保持不动；
 P50 高于 165ms 就自动换 peer 并直接检查新 peer 的一分钟；P50 高于 30 秒则自动
 fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运行脚本。
+
+忽略当前延迟，手动断开一次 live ABCI peer，然后检查新连接：
+
+```bash
+/home/ec2-user/hl/node/check_peer_now.sh --switch
+```
+
+`--switch` 在前台输出进度，使用与自动检查相同的互斥锁；部署或其他检查正在进行时
+会报错退出，不会打断已有任务。它只精确断开当前 outbound TCP/4001，由 node 自行
+选择 peer，可能再次连到同一 IP。检查必须等待断开后的新 session 满一分钟，不额外
+预热，之后仍按上述 P50 策略继续切换或 fresh deploy，直到接受一个 peer 或失败。
+对应延迟记录的 `trigger` 为 `manual_switch`；如果随后触发 fresh deploy，后续记录
+使用 `fresh_redeploy`。也可直接运行 `peer_guard.py hourly --switch`，不能与 `--initial`
+同时使用。
+
+持续切换，直到找到不同于本轮起始 IP、且一分钟 P50 严格低于 160ms 的 peer：
+
+```bash
+/home/ec2-user/hl/node/check_peer_now.sh --switch --different-ip --p50-below 160
+```
+
+`--different-ip` 会在每次连回起始 IP 时直接再次断开，跳过对它的测量；其他 IP 则
+采集完整一分钟，不满足 P50 条件就继续切换。`--p50-below` 仅覆盖本次手动检查的
+阈值，等于该值也不接受，定时检查默认仍为 P50 ≤ 165ms。每条测量记录会保存本次
+阈值、`accept_p50_comparison: "<"` 和 `selection.excluded_peer_ip`。该条件在 fresh
+deploy 后仍有效；整个流程受原有默认 6 小时超时限制，不保证一定存在符合条件的 peer。
 
 可用环境变量覆盖默认值：`HL_PEER_GUARD_MEASUREMENT_SECONDS`、
 `HL_PEER_GUARD_WARMUP_SECONDS`、`HL_PEER_GUARD_ACCEPT_P50_MS`、

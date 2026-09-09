@@ -7,18 +7,28 @@ readonly PEER_GUARD_LOCK_FILE="/tmp/hyperliquid-peer-guard.lock"
 
 usage() {
     cat <<'EOF'
-Usage: check_peer_now.sh
+Usage: check_peer_now.sh [--switch [--different-ip] [--p50-below MS]]
 
 Immediately ask peer_guard to evaluate the current live ABCI peer using its
-latest complete one-minute node_ingress window. The script itself never closes
-a connection or restarts the node. peer_guard decides the action from P50:
+latest complete one-minute node_ingress window. With --switch, first disconnect
+the current outbound ABCI peer regardless of latency, then check the new session.
+The node selects the replacement and may reconnect to the same IP.
+peer_guard decides the action from P50:
 
   P50 <= 165ms             keep the current peer
   165ms < P50 <= 30000ms   switch peer and check the replacement
   P50 > 30000ms            run a full fresh deployment, warm up, and recheck
 
-The check starts asynchronously. Follow it with:
+Without --switch, the check starts asynchronously. Follow it with:
   journalctl --user -fu hyperliquid-peer-guard.service
+
+With --switch, the check runs in the foreground and prints progress until a peer
+is accepted or the check fails. An active deployment or check is never interrupted.
+
+  --different-ip   Keep switching whenever the starting IP reconnects.
+  --p50-below MS   Accept only P50 strictly below MS for this manual run.
+
+Example: check_peer_now.sh --switch --different-ip --p50-below 160
 EOF
 }
 
@@ -31,23 +41,45 @@ die() {
     exit 1
 }
 
-case "${1:-}" in
-    "")
-        ;;
+switch_requested=0
+selection_args=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
     -h|--help)
+        [ "$#" -eq 1 ] || die "--help takes no additional arguments"
         usage
         exit 0
         ;;
-    *)
-        die "this command takes no arguments"
+    --switch)
+        switch_requested=1
         ;;
-esac
-[ "$#" -le 1 ] || die "this command takes no arguments"
+    --different-ip)
+        selection_args+=(--different-ip)
+        ;;
+    --p50-below)
+        [ "$#" -ge 2 ] || die "--p50-below requires a value in milliseconds"
+        selection_args+=(--p50-below "$2")
+        shift
+        ;;
+    *)
+        die "unknown argument: $1 (see --help)"
+        ;;
+    esac
+    shift
+done
+[ "$switch_requested" = "1" ] || [ "${#selection_args[@]}" -eq 0 ] \
+    || die "--different-ip and --p50-below require --switch"
 
 for command_name in date flock systemctl; do
     command -v "$command_name" >/dev/null 2>&1 \
         || die "required command is unavailable: ${command_name}"
 done
+
+if [ "$switch_requested" = "1" ]; then
+    command -v python3 >/dev/null 2>&1 || die "required command is unavailable: python3"
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    [ -r "${script_dir}/peer_latency/peer_guard.py" ] || die "peer_guard.py is missing"
+fi
 
 load_state=$(systemctl --user show "$SERVICE_NAME" --property=LoadState --value)
 [ "$load_state" = "loaded" ] || die "${SERVICE_NAME} is not loaded"
@@ -60,6 +92,7 @@ flock -n 9 || die "a node deployment is active; its own peer check will run when
 # the systemd unit state. Never interrupt an active check or fresh deployment.
 exec 8>"$PEER_GUARD_LOCK_FILE"
 if ! flock -n 8; then
+    [ "$switch_requested" = "0" ] || die "a peer_guard check is already active; no manual switch was performed"
     log "A peer_guard check is already active; leaving it running"
     exit 0
 fi
@@ -67,6 +100,13 @@ flock -u 8
 exec 8>&-
 flock -u 9
 exec 9>&-
+
+if [ "$switch_requested" = "1" ]; then
+    log "Requesting a forced peer disconnect, followed by peer selection and latency checks"
+    # peer_guard rechecks both locks before disconnecting, closing the race after
+    # the shell's preflight. It releases the deploy lock before any fresh deploy.
+    exec python3 -u "${script_dir}/peer_latency/peer_guard.py" hourly --switch "${selection_args[@]}"
+fi
 
 if systemctl --user is-failed --quiet "$SERVICE_NAME"; then
     systemctl --user reset-failed "$SERVICE_NAME"

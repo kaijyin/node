@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
@@ -41,6 +41,7 @@ PEER_GREETING_RE = re.compile(
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 NODE_DIR = SCRIPT_DIR.parent
+DEPLOY_LOCK_PATH = Path("/tmp/hyperliquid-node-deploy.lock")
 
 
 class GuardError(RuntimeError):
@@ -153,6 +154,7 @@ class GuardConfig:
     measurement_grace_seconds: float
     check_timeout_seconds: float
     poll_seconds: float
+    accept_p50_strict: bool = False
 
     def __post_init__(self) -> None:
         if self.fresh_deploy_p50_ms <= self.accept_p50_ms:
@@ -739,6 +741,7 @@ class SummaryJournal:
                 "warmup_seconds": self.config.warmup_seconds,
                 "measurement_seconds": self.config.measurement_seconds,
                 "accept_p50_ms": self.config.accept_p50_ms,
+                "accept_p50_comparison": "<" if self.config.accept_p50_strict else "<=",
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
                 "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
@@ -1008,6 +1011,7 @@ class PeerGuard:
         trigger: str,
         context: PeerContext,
         blocks: Sequence[FastBlock],
+        excluded_peer_ip: Optional[str] = None,
     ) -> Dict[str, Any]:
         stats = summarize(blocks, ())
         values_ms = [block.ingress_ns / NS_PER_MILLISECOND for block in blocks]
@@ -1026,7 +1030,12 @@ class PeerGuard:
             }
         )
         p50_ms = stats["p50_ms"]
-        if p50_ms <= self.config.accept_p50_ms:
+        accepted = (
+            p50_ms < self.config.accept_p50_ms
+            if self.config.accept_p50_strict
+            else p50_ms <= self.config.accept_p50_ms
+        )
+        if accepted:
             decision = "accepted"
             action = "keep_peer"
         elif p50_ms > self.config.fresh_deploy_p50_ms:
@@ -1059,6 +1068,10 @@ class PeerGuard:
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
             },
         }
+        if self.config.accept_p50_strict:
+            record["thresholds"]["accept_p50_comparison"] = "<"
+        if excluded_peer_ip is not None:
+            record["selection"] = {"excluded_peer_ip": excluded_peer_ip}
         return self.journal.append(record)
 
     def run_fresh_deploy(self, deadline: float) -> None:
@@ -1101,15 +1114,58 @@ class PeerGuard:
         self.network.invalidate_identity()
         log("full fresh deployment completed; starting the fresh-deploy warm-up")
 
-    def hourly(self, initial: bool = False) -> int:
+    def switch_peer(self, expected_ip: Optional[str] = None) -> Tuple[int, Optional[str]]:
+        """Force one disconnect while the caller holds the peer-guard lock."""
+        descriptor = os.open(DEPLOY_LOCK_PATH, os.O_WRONLY | os.O_CREAT, 0o644)
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise GuardError("a node deployment is active; no manual switch was performed") from exc
+            _, node_pid = self.network.node_identity()
+            peer_ip = self.network.peer_ip(node_pid)
+            if expected_ip is not None and peer_ip != expected_ip:
+                log(f"peer changed from {expected_ip} to {peer_ip}; skipping stale manual disconnect")
+                return 0, peer_ip
+            if peer_ip is None:
+                log("manual switch: no outbound ABCI peer is connected; waiting for a new session")
+                return time.time_ns(), None
+            log(f"manual switch: disconnecting {peer_ip} regardless of latency")
+            disconnected_at = time.time_ns()
+            if not self.network.close_peer(peer_ip):
+                return 0, peer_ip
+            # Require a greeting after this disconnect, even if the node selects
+            # the same IP. Never evaluate the previous session's minute.
+            return disconnected_at, peer_ip
+        finally:
+            os.close(descriptor)
+
+    def hourly(
+        self, initial: bool = False, force_switch: bool = False,
+        require_different_ip: bool = False,
+    ) -> int:
         overall_deadline = time.monotonic() + self.config.check_timeout_seconds
-        minimum_connected_ns = 0
-        trigger = "deployment_initial" if initial else "hourly"
+        minimum_connected_ns, starting_ip = self.switch_peer() if force_switch else (0, None)
+        if require_different_ip and starting_ip is None:
+            raise GuardError("no starting peer IP is available for --different-ip")
+        excluded_peer_ip = starting_ip if require_different_ip else None
+        trigger = "manual_switch" if force_switch else "deployment_initial" if initial else "hourly"
         warmup_required = initial
+        if force_switch:
+            comparison = "<" if self.config.accept_p50_strict else "<="
+            log(
+                f"manual selection: excluded_ip={excluded_peer_ip or 'none'}, "
+                f"required P50 {comparison} {self.config.accept_p50_ms:g}ms"
+            )
 
         while time.monotonic() < overall_deadline:
             context = self.wait_for_context(overall_deadline, minimum_connected_ns)
             minimum_connected_ns = 0
+            if context.peer_ip == excluded_peer_ip:
+                log(f"starting IP {excluded_peer_ip} reconnected; switching again without measuring it")
+                minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
+                time.sleep(self.config.poll_seconds)
+                continue
             if warmup_required:
                 if not self.wait_for_warmup(context, overall_deadline):
                     log(
@@ -1140,7 +1196,12 @@ class PeerGuard:
                 warmup_required = False
                 continue
 
-            record = self.observation(trigger, context, blocks)
+            if excluded_peer_ip is None:
+                record = self.observation(trigger, context, blocks)
+            else:
+                record = self.observation(
+                    trigger, context, blocks, excluded_peer_ip=excluded_peer_ip
+                )
             mean = record["node_ingress_ms"]["mean_ms"]
             p50 = record["node_ingress_ms"]["p50_ms"]
             log(
@@ -1159,11 +1220,14 @@ class PeerGuard:
                 trigger = "fresh_redeploy"
                 continue
 
-            disconnected_at = time.time_ns()
-            closed = self.network.close_peer(context.peer_ip)
-            minimum_connected_ns = (
-                disconnected_at - NS_PER_SECOND if closed else 0
-            )
+            if force_switch:
+                minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
+            else:
+                disconnected_at = time.time_ns()
+                closed = self.network.close_peer(context.peer_ip)
+                minimum_connected_ns = (
+                    disconnected_at - NS_PER_SECOND if closed else 0
+                )
             warmup_required = False
             log(
                 "high-latency peer disconnected; waiting for the node to select "
@@ -1271,10 +1335,28 @@ def record_peer_sessions() -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("hourly", "status", "record"))
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--initial",
         action="store_true",
         help="mark an hourly check as the deployment-start check",
+    )
+    mode.add_argument(
+        "--switch",
+        dest="force_switch",
+        action="store_true",
+        help="disconnect the current peer regardless of latency, then check the replacement",
+    )
+    parser.add_argument(
+        "--different-ip",
+        action="store_true",
+        help="with --switch, reject every reconnect to the starting peer IP",
+    )
+    parser.add_argument(
+        "--p50-below",
+        type=float,
+        metavar="MS",
+        help="with --switch, accept only P50 strictly below this value for this run",
     )
     return parser
 
@@ -1283,10 +1365,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     if args.initial and args.command != "hourly":
         raise SystemExit("--initial is valid only with the hourly command")
+    if args.force_switch and args.command != "hourly":
+        raise SystemExit("--switch is valid only with the hourly command")
+    if (args.different_ip or args.p50_below is not None) and not args.force_switch:
+        raise SystemExit("--different-ip and --p50-below require --switch")
+    if args.p50_below is not None and (
+        not math.isfinite(args.p50_below) or args.p50_below <= 0
+    ):
+        raise SystemExit("--p50-below must be a positive finite number")
     try:
         if args.command == "record":
             return record_peer_sessions()
         config = GuardConfig.from_environment()
+        if args.p50_below is not None:
+            config = replace(config, accept_p50_ms=args.p50_below, accept_p50_strict=True)
         config.lock_path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:
@@ -1296,11 +1388,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             try:
                 fcntl.flock(descriptor, flags)
             except BlockingIOError:
+                if args.force_switch:
+                    raise GuardError("a peer_guard check is already active; no manual switch was performed")
                 log("hourly check skipped because another peer check is active")
                 return 0
             guard = PeerGuard(config)
             if args.command == "hourly":
-                return guard.hourly(initial=args.initial)
+                return guard.hourly(
+                    initial=args.initial, force_switch=args.force_switch,
+                    require_different_ip=args.different_ip,
+                )
             return int(getattr(guard, args.command)())
         finally:
             os.close(descriptor)

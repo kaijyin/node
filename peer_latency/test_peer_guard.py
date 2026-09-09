@@ -1,17 +1,23 @@
 import configparser
+import contextlib
+import fcntl
+import io
 import json
 import os
 import subprocess
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from peer_guard import (
     DockerLogScanner,
     FastBlock,
     FastBlockMatcher,
     GuardConfig,
+    GuardError,
     NodeNetwork,
     PeerContext,
     PeerEvent,
@@ -23,6 +29,7 @@ from peer_guard import (
     exact_trailing_window,
     load_blocks_since,
     max_gap_seconds,
+    main,
     parse_peer_event,
     parse_utc_ns,
     reverse_lines,
@@ -237,6 +244,205 @@ class PeerGuardFlowTest(unittest.TestCase):
             container_id="container",
         )
         return PeerContext(peer_ip, "container", 123, session)
+
+    def test_manual_switch_checks_new_session_even_when_same_ip_reconnects(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            deploy_lock = root / "deploy.lock"
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(config(root), poll_seconds=0.0001)
+            old = self.context("1.1.1.1", "old")
+            disconnected_at = old.session.connected_at_ns + 1_000_000_000
+            new = replace(old, session=replace(
+                old.session, event_id="new", connected_at_ns=disconnected_at + 1
+            ))
+            guard.network = Mock()
+            guard.network.node_identity.return_value = ("container", 123)
+            guard.network.peer_ip.return_value = old.peer_ip
+            guard.network.close_peer.return_value = True
+            # The recorder initially still exposes the old session at the same IP.
+            guard.current_context = Mock(side_effect=[old, new, new])
+            guard.wait_for_measurement = Mock(return_value=[block(0, 100), block(60, 100)])
+            guard.wait_for_warmup = Mock(side_effect=AssertionError("unexpected warm-up"))
+            guard.journal = Mock()
+            guard.journal.append.side_effect = lambda record: record
+
+            with patch("peer_guard.DEPLOY_LOCK_PATH", deploy_lock), patch(
+                "peer_guard.time.time_ns", return_value=disconnected_at
+            ):
+                self.assertEqual(guard.hourly(force_switch=True), 0)
+
+            guard.network.close_peer.assert_called_once_with(old.peer_ip)
+            self.assertEqual(guard.wait_for_measurement.call_args.args[0], new)
+            guard.wait_for_warmup.assert_not_called()
+            record = guard.journal.append.call_args.args[0]
+            self.assertEqual(record["trigger"], "manual_switch")
+            self.assertEqual(record["session_event_id"], "new")
+            self.assertEqual(record["action"], "keep_peer")
+            # A later policy-driven fresh deploy must be able to acquire this lock.
+            with deploy_lock.open("w") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_manual_switch_refuses_to_disconnect_during_deployment(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            deploy_lock = Path(temporary) / "deploy.lock"
+            guard = object.__new__(PeerGuard)
+            guard.network = Mock()
+            with deploy_lock.open("w") as handle, patch("peer_guard.DEPLOY_LOCK_PATH", deploy_lock):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaisesRegex(GuardError, "deployment is active"):
+                    guard.switch_peer()
+            guard.network.node_identity.assert_not_called()
+            guard.network.close_peer.assert_not_called()
+
+    def test_manual_switch_without_connected_peer_waits_for_new_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.network = Mock()
+            guard.network.node_identity.return_value = ("container", 123)
+            guard.network.peer_ip.return_value = None
+            with patch("peer_guard.DEPLOY_LOCK_PATH", Path(temporary) / "deploy.lock"), patch(
+                "peer_guard.time.time_ns", return_value=123456789
+            ):
+                self.assertEqual(guard.switch_peer(), (123456789, None))
+            guard.network.close_peer.assert_not_called()
+
+    def test_manual_switch_reports_busy_guard_as_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = config(Path(temporary))
+            with settings.lock_path.open("w") as handle, patch(
+                "peer_guard.GuardConfig.from_environment", return_value=settings
+            ), patch("peer_guard.PeerGuard") as guard:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(main(["hourly", "--switch"]), 1)
+                guard.assert_not_called()
+
+    def test_manual_switch_rejects_incompatible_arguments(self) -> None:
+        cases = [
+            ["hourly", "--initial", "--switch"],
+            ["status", "--switch"], ["record", "--switch"],
+            ["hourly", "--different-ip"], ["hourly", "--p50-below", "160"],
+        ] + [["hourly", "--switch", "--p50-below", value] for value in ("nan", "inf", "0", "-1")]
+        for args in cases:
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), patch(
+                "peer_guard.PeerGuard"
+            ) as guard:
+                with self.assertRaises(SystemExit):
+                    main(args)
+                guard.assert_not_called()
+
+    def test_selection_skips_starting_ip_and_rejects_p50_equal_to_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(
+                config(Path(temporary)), accept_p50_ms=160,
+                accept_p50_strict=True, poll_seconds=0.0001,
+            )
+            starting = self.context("1.1.1.1", "reconnected")
+            slow = self.context("2.2.2.2", "equal-to-target")
+            fast = self.context("3.3.3.3", "below-target")
+            guard.switch_peer = Mock(side_effect=[
+                (10, starting.peer_ip), (20, starting.peer_ip),
+                (30, slow.peer_ip), (40, starting.peer_ip),
+            ])
+            guard.wait_for_context = Mock(side_effect=[starting, slow, starting, fast])
+            guard.context_is_current = Mock(return_value=True)
+            guard.wait_for_measurement = Mock(side_effect=[
+                [block(0, 160), block(60, 160)],
+                [block(0, 159.999), block(60, 159.999)],
+            ])
+            guard.wait_for_warmup = Mock(side_effect=AssertionError("unexpected warm-up"))
+            guard.journal = Mock()
+            guard.journal.append.side_effect = lambda record: record
+
+            self.assertEqual(guard.hourly(force_switch=True, require_different_ip=True), 0)
+            self.assertEqual(guard.switch_peer.call_count, 4)
+            self.assertEqual(
+                [call.args[1] for call in guard.wait_for_context.call_args_list],
+                [10, 20, 30, 40],
+            )
+            self.assertEqual(
+                [call.args[0] for call in guard.wait_for_measurement.call_args_list],
+                [slow, fast],
+            )
+            records = [call.args[0] for call in guard.journal.append.call_args_list]
+            self.assertEqual([record["decision"] for record in records], ["rejected", "accepted"])
+            for record in records:
+                self.assertEqual(record["selection"], {"excluded_peer_ip": starting.peer_ip})
+                self.assertEqual(record["thresholds"]["accept_p50_ms"], 160)
+                self.assertEqual(record["thresholds"]["accept_p50_comparison"], "<")
+            guard.wait_for_warmup.assert_not_called()
+
+    def test_selection_keeps_excluded_ip_and_target_after_fresh_deploy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(
+                config(Path(temporary)), accept_p50_ms=160,
+                accept_p50_strict=True, poll_seconds=0.0001,
+            )
+            starting = self.context("1.1.1.1", "reconnected-after-deploy")
+            slow = self.context("2.2.2.2", "stale")
+            fast = self.context("3.3.3.3", "fast")
+            guard.switch_peer = Mock(side_effect=[(10, starting.peer_ip), (20, starting.peer_ip)])
+            guard.wait_for_context = Mock(side_effect=[slow, starting, fast])
+            guard.context_is_current = Mock(return_value=True)
+            guard.wait_for_measurement = Mock(side_effect=[
+                [block(0, 31_000), block(60, 31_000)],
+                [block(0, 159), block(60, 159)],
+            ])
+            guard.wait_for_warmup = Mock(return_value=True)
+            guard.run_fresh_deploy = Mock()
+            guard.journal = Mock()
+            guard.journal.append.side_effect = lambda record: record
+
+            self.assertEqual(guard.hourly(force_switch=True, require_different_ip=True), 0)
+            guard.run_fresh_deploy.assert_called_once()
+            self.assertEqual(guard.wait_for_warmup.call_args.args[0], fast)
+            records = [call.args[0] for call in guard.journal.append.call_args_list]
+            self.assertEqual(records[0]["action"], "fresh_deploy")
+            self.assertEqual(records[1]["trigger"], "fresh_redeploy")
+            self.assertEqual(records[1]["selection"]["excluded_peer_ip"], starting.peer_ip)
+            self.assertEqual(records[1]["thresholds"]["accept_p50_ms"], 160)
+            self.assertEqual(records[1]["decision"], "accepted")
+
+    def test_different_ip_requires_a_known_starting_peer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.config = config(Path(temporary))
+            guard.switch_peer = Mock(return_value=(10, None))
+            guard.wait_for_context = Mock()
+            with self.assertRaisesRegex(GuardError, "no starting peer IP"):
+                guard.hourly(force_switch=True, require_different_ip=True)
+            guard.wait_for_context.assert_not_called()
+
+    def test_manual_selection_does_not_close_an_unexpected_peer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.network = Mock()
+            guard.network.node_identity.return_value = ("container", 123)
+            guard.network.peer_ip.return_value = "2.2.2.2"
+            with patch("peer_guard.DEPLOY_LOCK_PATH", Path(temporary) / "deploy.lock"):
+                self.assertEqual(guard.switch_peer(expected_ip="1.1.1.1"), (0, "2.2.2.2"))
+            guard.network.close_peer.assert_not_called()
+
+    def test_target_override_only_applies_to_current_manual_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = config(Path(temporary))
+            with patch("peer_guard.GuardConfig.from_environment", return_value=settings), patch(
+                "peer_guard.PeerGuard"
+            ) as factory:
+                factory.return_value.hourly.return_value = 0
+                self.assertEqual(main(["hourly", "--switch", "--different-ip", "--p50-below", "160"]), 0)
+                used = factory.call_args.args[0]
+                self.assertEqual(used.accept_p50_ms, 160)
+                self.assertTrue(used.accept_p50_strict)
+                factory.return_value.hourly.assert_called_with(
+                    initial=False, force_switch=True, require_different_ip=True
+                )
+                self.assertEqual(main(["hourly"]), 0)
+                used = factory.call_args.args[0]
+                self.assertEqual(used.accept_p50_ms, 165)
+                self.assertFalse(used.accept_p50_strict)
 
     def test_replacement_peer_is_checked_without_another_warmup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -458,6 +664,26 @@ class PeerGuardFlowTest(unittest.TestCase):
 
 
 class JournalAndNetworkTest(unittest.TestCase):
+    def test_close_peer_targets_only_expected_outbound_connection(self) -> None:
+        network = object.__new__(NodeNetwork)
+        network.host_prefix = ["sudo", "-n"]
+        network.node_identity = Mock(return_value=("container", 123))
+        network.peer_ip = Mock(return_value="1.2.3.4")
+        network._run = Mock()
+        self.assertTrue(network.close_peer("1.2.3.4"))
+        network._run.assert_called_once_with([
+            "sudo", "-n", "nsenter", "-t", "123", "-n", "ss", "-K",
+            "dst", "1.2.3.4", "dport", "=", "4001",
+        ])
+
+    def test_close_peer_does_not_disconnect_an_unexpected_replacement(self) -> None:
+        network = object.__new__(NodeNetwork)
+        network.node_identity = Mock(return_value=("container", 123))
+        network.peer_ip = Mock(return_value="5.6.7.8")
+        network._run = Mock()
+        self.assertFalse(network.close_peer("1.2.3.4"))
+        network._run.assert_not_called()
+
     def test_journal_writes_only_json_and_preserves_history(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
