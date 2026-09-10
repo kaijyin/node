@@ -166,7 +166,7 @@ services:
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full,trades,user
       - --coins
-      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind

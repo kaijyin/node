@@ -322,7 +322,11 @@ class PeerGuardFlowTest(unittest.TestCase):
             ["hourly", "--initial", "--switch"],
             ["status", "--switch"], ["record", "--switch"],
             ["hourly", "--different-ip"], ["hourly", "--p50-below", "160"],
-        ] + [["hourly", "--switch", "--p50-below", value] for value in ("nan", "inf", "0", "-1")]
+            ["hourly", "--mean-below", "165"], ["hourly", "--switch-only"],
+            ["hourly", "--switch", "--p50-below", "160", "--mean-below", "165"],
+        ] + [["hourly", "--switch", option, value]
+             for option in ("--p50-below", "--mean-below")
+             for value in ("nan", "inf", "0", "-1")]
         for args in cases:
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), patch(
                 "peer_guard.PeerGuard"
@@ -330,6 +334,96 @@ class PeerGuardFlowTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     main(args)
                 guard.assert_not_called()
+
+    def test_initial_mean_selection_keeps_p50_gate_and_switches_without_redeploy(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(config(root), accept_mean_ms=165, switch_only=True,
+                                   poll_seconds=0.0001)
+            contexts = [self.context(f"1.1.1.{i}", str(i)) for i in range(1, 6)]
+            guard.switch_peer = Mock(return_value=(1, "2.2.2.2"))
+            guard.wait_for_context = Mock(side_effect=contexts)
+            guard.context_is_current = Mock(return_value=True)
+            guard.wait_for_measurement = Mock(side_effect=[
+                # Low median alone cannot hide a spike in the initial selection.
+                [block(0, 150), block(30, 150), block(60, 300)],
+                [block(0, 150), block(30, 150), block(60, 195)],  # mean == 165
+                [block(0, 100), block(30, 170), block(60, 170)],  # low mean, P50 fails
+                [block(0, 31_000), block(60, 31_000)],
+                [block(0, 150), block(30, 150), block(60, 194.997)],
+            ])
+            guard.wait_for_warmup = Mock(side_effect=AssertionError("unexpected warm-up"))
+            guard.run_fresh_deploy = Mock(side_effect=AssertionError("unexpected deployment"))
+            guard.journal = SummaryJournal(root / "summary", guard.config)
+            self.assertEqual(guard.hourly(force_switch=True), 0)
+            records = guard.journal.observations
+            self.assertEqual([r["decision"] for r in records], ["rejected"] * 4 + ["accepted"])
+            self.assertEqual([r["action"] for r in records], ["switch_peer"] * 4 + ["keep_peer"])
+            self.assertEqual(guard.switch_peer.call_count, 5)
+            for r in records:
+                self.assertEqual(r["thresholds"]["accept_mean_ms"], 165)
+                self.assertEqual(r["thresholds"]["accept_mean_comparison"], "<")
+                self.assertEqual(r["thresholds"]["accept_p50_ms"], 165)
+                self.assertFalse(r["thresholds"]["fresh_deploy_enabled"])
+            saved = json.loads(guard.journal.json_path.read_text())
+            self.assertEqual(saved["policy"]["accept_mean_ms"], 165)
+
+    def test_mean_gate_is_manual_only_and_future_p50_check_accepts_mean_spikes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = config(Path(temporary))
+            with patch("peer_guard.GuardConfig.from_environment", return_value=settings), patch(
+                "peer_guard.PeerGuard"
+            ) as factory:
+                factory.return_value.hourly.return_value = 0
+                self.assertEqual(main(["hourly", "--switch", "--mean-below", "165", "--switch-only"]), 0)
+                used = factory.call_args.args[0]
+                self.assertEqual(used.accept_mean_ms, 165)
+                self.assertTrue(used.switch_only)
+                self.assertEqual(main(["hourly"]), 0)
+                future = factory.call_args.args[0]
+                self.assertIsNone(future.accept_mean_ms)
+                self.assertFalse(future.switch_only)
+            guard = object.__new__(PeerGuard)
+            guard.config = future
+            guard.journal = SummaryJournal(Path(temporary) / "summary", future)
+            record = guard.observation("hourly", self.context("1.1.1.1", "future"),
+                                       [block(0, 150), block(30, 150), block(60, 300)])
+            self.assertEqual(record["node_ingress_ms"]["mean_ms"], 200)
+            self.assertEqual(record["decision"], "accepted")
+            self.assertNotIn("accept_mean_ms", record["thresholds"])
+
+    def test_only_initial_mean_selection_waits_for_full_window_after_settling(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            context = self.context("1.1.1.1", "new")
+            blocks = [block(second, 31_000 if second < 60 else 160, second + 1)
+                      for second in range(121)]
+            context = replace(context, session=replace(
+                context.session, first_begin_ns=blocks[0].begin_ns
+            ))
+            for mean_target in (165, None):
+                with self.subTest(mean_target=mean_target):
+                    guard = object.__new__(PeerGuard)
+                    guard.config = replace(config(Path(temporary)), accept_mean_ms=mean_target,
+                                           poll_seconds=0.0001)
+                    guard.fast_block_dir = Path(temporary)
+                    guard.context_is_current = Mock(return_value=True)
+                    guard.fresh = Mock(return_value=True)
+                    available = iter((blocks[:91], blocks))
+                    def read_blocks(_directory, lower_ns):
+                        return [b for b in next(available) if b.begin_ns >= lower_ns]
+                    with patch("peer_guard.load_blocks_since", side_effect=read_blocks) as reader:
+                        window = guard.wait_for_measurement(context, time.monotonic() + 10)
+                    if mean_target is not None:
+                        # Ninety seconds after connection is too soon: wait for
+                        # all sixty seconds after settling, including every sample.
+                        self.assertEqual(reader.call_count, 2)
+                        self.assertEqual(window, blocks[60:121])
+                        self.assertEqual(summarize(window, ())["mean_ms"], 160)
+                    else:
+                        self.assertEqual(reader.call_count, 1)
+                        self.assertEqual(window, blocks[30:91])
+                        self.assertGreater(summarize(window, ())["mean_ms"], 165)
 
     def test_selection_skips_starting_ip_and_rejects_p50_equal_to_target(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

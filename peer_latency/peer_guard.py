@@ -155,8 +155,14 @@ class GuardConfig:
     check_timeout_seconds: float
     poll_seconds: float
     accept_p50_strict: bool = False
+    accept_mean_ms: Optional[float] = None
+    switch_only: bool = False
 
     def __post_init__(self) -> None:
+        if self.accept_mean_ms is not None and (
+            not math.isfinite(self.accept_mean_ms) or self.accept_mean_ms <= 0
+        ):
+            raise GuardError("mean acceptance threshold must be positive and finite")
         if self.fresh_deploy_p50_ms <= self.accept_p50_ms:
             raise GuardError(
                 "fresh-deploy latency threshold must be greater than the "
@@ -755,6 +761,13 @@ class SummaryJournal:
             "fresh_deploy_count": fresh_deploys,
             "observations": self.observations,
         }
+        if self.config.accept_mean_ms is not None:
+            summary["policy"].update(
+                accept_mean_ms=self.config.accept_mean_ms, accept_mean_comparison="<",
+                initial_settle_seconds=self.config.measurement_seconds,
+            )
+        if self.config.switch_only:
+            summary["policy"]["fresh_deploy_enabled"] = False
         atomic_write(
             self.json_path,
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
@@ -967,10 +980,16 @@ class PeerGuard:
             + self.config.measurement_grace_seconds,
         )
         next_status = 0.0
+        lower_ns = context.session.first_begin_ns
+        if self.config.accept_mean_ms is not None:
+            # The optional initial mean gate evaluates a full minute after a
+            # minute of settling. Keep all samples in that measurement window;
+            # subsequent automatic P50 checks have no such settling delay.
+            lower_ns += round(self.config.measurement_seconds * NS_PER_SECOND)
         while time.monotonic() < measurement_deadline:
             if not self.context_is_current(context):
                 return None
-            blocks = self.blocks_since(context, context.session.first_begin_ns)
+            blocks = self.blocks_since(context, lower_ns)
             window = exact_trailing_window(blocks, self.config.measurement_seconds)
             candidates = blocks if window is None else window
             gap = max_gap_seconds(candidates)
@@ -1015,7 +1034,11 @@ class PeerGuard:
     ) -> Dict[str, Any]:
         stats = summarize(blocks, ())
         values_ms = [block.ingress_ns / NS_PER_MILLISECOND for block in blocks]
-        over_accept = sum(value > self.config.accept_p50_ms for value in values_ms)
+        accept_threshold = (
+            self.config.accept_mean_ms
+            if self.config.accept_mean_ms is not None else self.config.accept_p50_ms
+        )
+        over_accept = sum(value > accept_threshold for value in values_ms)
         over_fresh_deploy = sum(
             value > self.config.fresh_deploy_p50_ms for value in values_ms
         )
@@ -1035,10 +1058,12 @@ class PeerGuard:
             if self.config.accept_p50_strict
             else p50_ms <= self.config.accept_p50_ms
         )
+        if self.config.accept_mean_ms is not None:
+            accepted = accepted and stats["mean_ms"] < self.config.accept_mean_ms
         if accepted:
             decision = "accepted"
             action = "keep_peer"
-        elif p50_ms > self.config.fresh_deploy_p50_ms:
+        elif p50_ms > self.config.fresh_deploy_p50_ms and not self.config.switch_only:
             decision = "rejected"
             action = "fresh_deploy"
         else:
@@ -1070,6 +1095,13 @@ class PeerGuard:
         }
         if self.config.accept_p50_strict:
             record["thresholds"]["accept_p50_comparison"] = "<"
+        if self.config.accept_mean_ms is not None:
+            record["thresholds"].update(
+                accept_mean_ms=self.config.accept_mean_ms, accept_mean_comparison="<",
+                initial_settle_seconds=self.config.measurement_seconds,
+            )
+        if self.config.switch_only:
+            record["thresholds"]["fresh_deploy_enabled"] = False
         if excluded_peer_ip is not None:
             record["selection"] = {"excluded_peer_ip": excluded_peer_ip}
         return self.journal.append(record)
@@ -1153,9 +1185,14 @@ class PeerGuard:
         warmup_required = initial
         if force_switch:
             comparison = "<" if self.config.accept_p50_strict else "<="
+            requirement = f"P50 {comparison} {self.config.accept_p50_ms:g}ms"
+            if self.config.accept_mean_ms is not None:
+                requirement += f" and mean < {self.config.accept_mean_ms:g}ms"
+                log(f"initial mean selection: allow {self.config.measurement_seconds:g}s "
+                    "to settle, then measure one complete unfiltered window")
             log(
                 f"manual selection: excluded_ip={excluded_peer_ip or 'none'}, "
-                f"required P50 {comparison} {self.config.accept_p50_ms:g}ms"
+                f"required {requirement}, switch_only={self.config.switch_only}"
             )
 
         while time.monotonic() < overall_deadline:
@@ -1352,11 +1389,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with --switch, reject every reconnect to the starting peer IP",
     )
-    parser.add_argument(
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument(
         "--p50-below",
         type=float,
         metavar="MS",
         help="with --switch, accept only P50 strictly below this value for this run",
+    )
+    target.add_argument(
+        "--mean-below", type=float, metavar="MS",
+        help="with --switch, additionally require the full-window mean strictly below this value",
+    )
+    parser.add_argument(
+        "--switch-only", action="store_true",
+        help="with --switch, rotate rejected peers without triggering a fresh deployment",
     )
     return parser
 
@@ -1367,18 +1413,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         raise SystemExit("--initial is valid only with the hourly command")
     if args.force_switch and args.command != "hourly":
         raise SystemExit("--switch is valid only with the hourly command")
-    if (args.different_ip or args.p50_below is not None) and not args.force_switch:
-        raise SystemExit("--different-ip and --p50-below require --switch")
+    if (args.different_ip or args.p50_below is not None or
+        args.mean_below is not None or args.switch_only) and not args.force_switch:
+        raise SystemExit("--different-ip, --p50-below, --mean-below and --switch-only require --switch")
     if args.p50_below is not None and (
         not math.isfinite(args.p50_below) or args.p50_below <= 0
     ):
         raise SystemExit("--p50-below must be a positive finite number")
+    if args.mean_below is not None and (
+        not math.isfinite(args.mean_below) or args.mean_below <= 0
+    ):
+        raise SystemExit("--mean-below must be a positive finite number")
     try:
         if args.command == "record":
             return record_peer_sessions()
         config = GuardConfig.from_environment()
         if args.p50_below is not None:
             config = replace(config, accept_p50_ms=args.p50_below, accept_p50_strict=True)
+        config = replace(config, accept_mean_ms=args.mean_below, switch_only=args.switch_only)
         config.lock_path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:

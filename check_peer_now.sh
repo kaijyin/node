@@ -7,7 +7,7 @@ readonly PEER_GUARD_LOCK_FILE="/tmp/hyperliquid-peer-guard.lock"
 
 usage() {
     cat <<'EOF'
-Usage: check_peer_now.sh [--switch [--different-ip] [--p50-below MS]]
+Usage: check_peer_now.sh [--switch [--different-ip] [--p50-below MS | --mean-below MS] [--switch-only]]
 
 Immediately ask peer_guard to evaluate the current live ABCI peer using its
 latest complete one-minute node_ingress window. With --switch, first disconnect
@@ -27,8 +27,12 @@ is accepted or the check fails. An active deployment or check is never interrupt
 
   --different-ip   Keep switching whenever the starting IP reconnects.
   --p50-below MS   Accept only P50 strictly below MS for this manual run.
+  --mean-below MS  Also require the full-minute mean strictly below MS for this run.
+                  Allow one minute to settle before measuring the next full minute.
+  --switch-only   Rotate rejected peers without a fresh deployment.
 
 Example: check_peer_now.sh --switch --different-ip --p50-below 160
+Example: check_peer_now.sh --switch --mean-below 165 --switch-only
 EOF
 }
 
@@ -53,12 +57,12 @@ while [ "$#" -gt 0 ]; do
     --switch)
         switch_requested=1
         ;;
-    --different-ip)
-        selection_args+=(--different-ip)
+    --different-ip|--switch-only)
+        selection_args+=("$1")
         ;;
-    --p50-below)
-        [ "$#" -ge 2 ] || die "--p50-below requires a value in milliseconds"
-        selection_args+=(--p50-below "$2")
+    --p50-below|--mean-below)
+        [ "$#" -ge 2 ] || die "$1 requires a value in milliseconds"
+        selection_args+=("$1" "$2")
         shift
         ;;
     *)
@@ -68,7 +72,7 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 [ "$switch_requested" = "1" ] || [ "${#selection_args[@]}" -eq 0 ] \
-    || die "--different-ip and --p50-below require --switch"
+    || die "--different-ip, --p50-below, --mean-below and --switch-only require --switch"
 
 for command_name in date flock systemctl; do
     command -v "$command_name" >/dev/null 2>&1 \

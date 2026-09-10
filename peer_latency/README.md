@@ -87,6 +87,23 @@ fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运
 阈值、`accept_p50_comparison: "<"` 和 `selection.excluded_peer_ip`。该条件在 fresh
 deploy 后仍有效；整个流程受原有默认 6 小时超时限制，不保证一定存在符合条件的 peer。
 
+首次选 peer 时额外要求完整一分钟的均值严格低于 165ms，同时保留默认 P50 ≤ 165ms：
+
+```bash
+/home/ec2-user/hl/node/check_peer_now.sh --switch --mean-below 165 --switch-only
+```
+
+`--mean-below` 仅为本次手动筛选增加均值条件；均值等于阈值也不接受，不会过滤尖峰。
+为避免切换后的补块阶段主导初始均值，此模式先留出一个测量窗口的稳定时间（默认
+60 秒），再采集完整一分钟，窗口内的所有样本仍参与计算。这个额外等待仅用于本次
+均值初筛，普通手动切换和后续定时 P50 检查仍直接使用最近完整一分钟。
+它不能与 `--p50-below` 同时使用。后续每 15 分钟的定时检查仍只按默认 P50 策略
+决策，允许均值短期波动。`--switch-only` 使本轮所有不合格窗口都只触发 peer 切换，
+即使 P50 超过 30 秒也不执行 fresh deploy；默认自动策略保持原样。
+这两个参数都要求 `--switch`，可额外加 `--different-ip` 排除本轮起始 IP。
+记录中的 `thresholds` 会保存本次附加均值阈值和是否禁用了 fresh deploy，整个流程
+仍受默认 6 小时超时限制。
+
 可用环境变量覆盖默认值：`HL_PEER_GUARD_MEASUREMENT_SECONDS`、
 `HL_PEER_GUARD_WARMUP_SECONDS`、`HL_PEER_GUARD_ACCEPT_P50_MS`、
 `HL_PEER_GUARD_FRESH_DEPLOY_P50_MS`、`HL_PEER_GUARD_DEPLOY_SCRIPT`、
