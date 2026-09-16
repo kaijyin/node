@@ -22,7 +22,7 @@ services:
       - --write-fills
       - --write-order-statuses
       - --write-raw-book-diffs
-      - --batch-by-block
+      - --stream-with-block-info
       - --disable-output-file-buffering
       - --serve-info
     ports:
@@ -73,6 +73,7 @@ services:
       NODE_BOOK_DIFF_RETENTION_MINUTES: ${NODE_BOOK_DIFF_RETENTION_MINUTES:-1440}
       NODE_REPLICA_RETENTION_MINUTES: ${NODE_REPLICA_RETENTION_MINUTES:-1440}
       NODE_ABCI_RETENTION_MINUTES: ${NODE_ABCI_RETENTION_MINUTES:-120}
+      NODE_STREAMING_RETENTION_MINUTES: ${NODE_STREAMING_RETENTION_MINUTES:-120}
     depends_on:
       node:
         condition: service_started
@@ -166,7 +167,7 @@ services:
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full,trades,user
       - --coins
-      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX
+      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX,LINK,kPEPE,AAVE,BNB,PONS,UNI,VVV,FIL,DOGE
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind

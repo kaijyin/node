@@ -72,3 +72,15 @@ To override the public IP address of the node:
 ```
 echo "1.2.3.4" > ~/hl/override_public_ip_address
 ```
+
+## 流式盘口模式（2026-09-16）
+
+Compose 使用节点 `--stream-with-block-info --disable-output-file-buffering`。
+orderbook 固定消费流式输入，已移除自身的 `--independent-l4` 和 `--stream-with-block-info` 开关。
+它在内存中聚合事件，以 `node_fast_block_times` 封块，通过有界阻塞队列直接交给处理器；
+L4 同时按事件发布，不生成或读取 `node_*_streaming_by_block` 副本。
+协议、启动恢复与队列限制见 `../order_book_server_cpp/README.md`。
+
+原始流式日志使用 `NODE_STREAMING_RETENTION_MINUTES`，默认 120 分钟。
+恢复依赖保留窗口内一个已完成的 ABCI 快照以及它之后连续的原始事件和 timing。
+历史批量目录沿用原清理配置。本次任务已停止 alpha1、alpha2，升级采集器不会自动启动策略。

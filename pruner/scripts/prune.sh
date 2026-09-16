@@ -11,6 +11,7 @@ ORDER_STATUS_RETENTION_MINUTES="${NODE_ORDER_STATUS_RETENTION_MINUTES:-${LEGACY_
 BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
 REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
 ABCI_RETENTION_MINUTES="${NODE_ABCI_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-120}}"
+STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-120}"
 
 validate_retention() {
     local variable_name=$1
@@ -28,6 +29,7 @@ validate_retention NODE_ORDER_STATUS_RETENTION_MINUTES "$ORDER_STATUS_RETENTION_
 validate_retention NODE_BOOK_DIFF_RETENTION_MINUTES "$BOOK_DIFF_RETENTION_MINUTES"
 validate_retention NODE_REPLICA_RETENTION_MINUTES "$REPLICA_RETENTION_MINUTES"
 validate_retention NODE_ABCI_RETENTION_MINUTES "$ABCI_RETENTION_MINUTES"
+validate_retention NODE_STREAMING_RETENTION_MINUTES "$STREAMING_RETENTION_MINUTES"
 
 log() {
     printf '%s: %s\n' "$(date --iso-8601=seconds)" "$*"
@@ -88,6 +90,10 @@ prune_stream "node_fills_by_block" "$FILLS_RETENTION_MINUTES"
 prune_stream "node_twap_statuses_by_block" "$TWAP_RETENTION_MINUTES"
 prune_stream "node_order_statuses_by_block" "$ORDER_STATUS_RETENTION_MINUTES"
 prune_stream "node_raw_book_diffs_by_block" "$BOOK_DIFF_RETENTION_MINUTES"
+prune_stream "node_fills_streaming" "$STREAMING_RETENTION_MINUTES"
+prune_stream "node_twap_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
+prune_stream "node_order_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
+prune_stream "node_raw_book_diffs_streaming" "$STREAMING_RETENTION_MINUTES"
 
 # actions-and-responses creates immutable replica shards. These are also
 # live-only and use their own retention window.
