@@ -161,13 +161,13 @@ services:
       - "1"
       - --disable-websocket-compression
       - --io-threads
-      - "4"
+      - "12"
       - --broadcast-capacity
       - "1024"
       - --streams
       - l2Book,l4Book,triggerOrders,twapOrders,l4_full,trades,user
       - --coins
-      - BTC,ETH,SOL,HYPE,ZEC,PUMP,ENA,XRP,TRUMP,LIT,TAO,FARTCOIN,NEAR,SUI,XMR,xyz:SKHX,LINK,kPEPE,AAVE,BNB,PONS,UNI,VVV,FIL,DOGE
+      - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,xyz:CL,xyz:SILVER,xyz:SPCX,xyz:SNDK,xyz:GOLD
       - --disable-periodic-snapshot-validation
     volumes:
       - type: bind

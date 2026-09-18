@@ -1,5 +1,5 @@
 [Unit]
-Description=Run the one-minute Hyperliquid live ABCI peer latency check
+Description=Run the five-minute Hyperliquid live ABCI peer latency check
 
 [Service]
 Type=oneshot

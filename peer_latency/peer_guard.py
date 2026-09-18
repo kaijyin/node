@@ -3,7 +3,7 @@
 
 The ``record`` command continuously associates peer greetings with the first
 subsequent fast block. Only a fresh node deployment receives five minutes of
-free catch-up. Every normal check uses the latest complete, unfiltered minute:
+free catch-up. Every normal check uses the latest complete, unfiltered five minutes:
 low latency is accepted, moderate latency rotates the live peer, and extreme
 latency starts a full fresh deployment before checking again.
 """
@@ -193,7 +193,7 @@ class GuardConfig:
             minimum_samples=env_int("HL_PEER_GUARD_MINIMUM_SAMPLES", 30),
             warmup_seconds=env_float("HL_PEER_GUARD_WARMUP_SECONDS", 300.0),
             measurement_seconds=env_float(
-                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 60.0
+                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 300.0
             ),
             accept_p50_ms=env_float("HL_PEER_GUARD_ACCEPT_P50_MS", 165.0),
             fresh_deploy_p50_ms=env_float(
@@ -973,19 +973,24 @@ class PeerGuard:
     def wait_for_measurement(
         self, context: PeerContext, deadline: float
     ) -> Optional[List[FastBlock]]:
+        settle_seconds = (
+            self.config.measurement_seconds
+            if self.config.accept_mean_ms is not None else 0.0
+        )
         measurement_deadline = min(
             deadline,
             time.monotonic()
+            + settle_seconds
             + self.config.measurement_seconds
             + self.config.measurement_grace_seconds,
         )
         next_status = 0.0
         lower_ns = context.session.first_begin_ns
         if self.config.accept_mean_ms is not None:
-            # The optional initial mean gate evaluates a full minute after a
-            # minute of settling. Keep all samples in that measurement window;
-            # subsequent automatic P50 checks have no such settling delay.
-            lower_ns += round(self.config.measurement_seconds * NS_PER_SECOND)
+            # The optional initial mean gate evaluates a full window after one
+            # window of settling. Budget time for both; keep all measured samples.
+            # Subsequent automatic P50 checks have no such settling delay.
+            lower_ns += round(settle_seconds * NS_PER_SECOND)
         while time.monotonic() < measurement_deadline:
             if not self.context_is_current(context):
                 return None
@@ -1167,7 +1172,7 @@ class PeerGuard:
             if not self.network.close_peer(peer_ip):
                 return 0, peer_ip
             # Require a greeting after this disconnect, even if the node selects
-            # the same IP. Never evaluate the previous session's minute.
+            # the same IP. Never evaluate the previous session's window.
             return disconnected_at, peer_ip
         finally:
             os.close(descriptor)
@@ -1268,7 +1273,8 @@ class PeerGuard:
             warmup_required = False
             log(
                 "high-latency peer disconnected; waiting for the node to select "
-                "another peer, then checking one minute without a catch-up delay"
+                f"another peer, then checking {self.config.measurement_seconds:g}s "
+                "without a catch-up delay"
             )
             time.sleep(self.config.poll_seconds)
 

@@ -11,20 +11,20 @@
 1. `deploy_node.sh` 在 node API 和 orderbook 就绪后执行一次检查。只有本次确实清空
    ABCI/EVM 状态并 fresh deploy 时才使用 `hourly --initial`；保留状态的普通部署直接
    使用 `hourly`。
-2. fresh deploy 后自由追块 300 秒，这段时间不计入统计。预热期间如果 peer 改变，
+2. fresh deploy 后先自由追块 300 秒，再按最近完整窗口评估。预热期间如果 peer 改变，
    对新 peer 重新预热；普通部署、手动换 peer 和自动换 peer 都不执行该预热。
-3. 每次检查取当前 session 最近完整、连续、无过滤的 60 秒 `node_ingress`。如果新
-   peer 尚未积累完整一分钟，只等待一分钟窗口形成，不额外等待追块时间。
+3. 每次检查取当前 session 最近完整、连续、无过滤的 300 秒 `node_ingress`。如果新
+   peer 尚未积累完整五分钟，只等待五分钟窗口形成，不额外等待追块时间。
 4. 窗口至少需要 30 个样本、最大样本间隔不超过 5 秒，最新样本不超过 15 秒。
    这些条件只验证窗口完整性，不过滤窗口内的高延迟样本。
-5. 一分钟延迟 P50 不高于 165ms 就接受；高于 165ms、但不超过 30,000ms 时记录为
+5. 五分钟延迟 P50 不高于 165ms 就接受；高于 165ms、但不超过 30,000ms 时记录为
    拒绝并精确关闭当前 outbound TCP/4001。node 自动选出新 peer 后立即开始下一次
-   一分钟检查，不再预热。
-6. 一分钟延迟 P50 高于 30,000ms 时，执行 `HL_DEPLOY_FORCE_FRESH_STATE=1` 的完整
+   五分钟检查，不再预热。
+6. 五分钟延迟 P50 高于 30,000ms 时，执行 `HL_DEPLOY_FORCE_FRESH_STATE=1` 的完整
    `deploy_node.sh`，清理可重建的 ABCI/EVM 状态并重新部署。部署脚本不递归启动另一
-   个 guard；当前 guard 在部署完成后负责重新执行“5 分钟预热 + 1 分钟检查”。
+   个 guard；当前 guard 在部署完成后先预热 5 分钟，再评估最近 5 分钟窗口。
 7. 以上过程持续到接受一个 peer 或达到默认 6 小时安全超时。部署完成后启用
-   `hyperliquid-peer-guard.timer`，以后每 15 分钟直接检查最近完整一分钟。
+   `hyperliquid-peer-guard.timer`，以后每 15 分钟直接检查最近完整五分钟。
    timer 的启动等待和重复间隔均为 15 分钟，调度精度设为 1 秒。
 
 定时统计只写入 JSON，不再生成重复的 CSV：
@@ -33,7 +33,7 @@
 /home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/summary.json
 ```
 
-每条记录包含触发来源、decision、action、peer IP、session event id、1 分钟起止时间和
+每条记录包含触发来源、decision、action、peer IP、session event id、5 分钟起止时间和
 高度、count、mean、stdev、p50、p95、p99、min、max、最大样本间隔以及超阈值
 数量。单独使用运行期 summary，避免改写已经冻结的正式探索实验结果。
 
@@ -58,8 +58,8 @@ journalctl --user -u hyperliquid-peer-guard.service -n 100 --no-pager
 
 无参数时，脚本本身不关闭连接、不重启 node，也不清理本地状态，只会立即启动
 `hyperliquid-peer-guard.service`。peer guard 先检查当前 peer：P50 合格就保持不动；
-P50 高于 165ms 就自动换 peer 并直接检查新 peer 的一分钟；P50 高于 30 秒则自动
-fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运行脚本。
+P50 高于 165ms 就自动换 peer 并直接检查新 peer 的五分钟；P50 高于 30 秒则自动
+fresh deploy，先预热 5 分钟再评估最近 5 分钟窗口，不需要再次运行脚本。
 
 忽略当前延迟，手动断开一次 live ABCI peer，然后检查新连接：
 
@@ -69,25 +69,25 @@ fresh deploy 并进入“5 分钟预热 + 1 分钟检查”，不需要再次运
 
 `--switch` 在前台输出进度，使用与自动检查相同的互斥锁；部署或其他检查正在进行时
 会报错退出，不会打断已有任务。它只精确断开当前 outbound TCP/4001，由 node 自行
-选择 peer，可能再次连到同一 IP。检查必须等待断开后的新 session 满一分钟，不额外
+选择 peer，可能再次连到同一 IP。检查必须等待断开后的新 session 满五分钟，不额外
 预热，之后仍按上述 P50 策略继续切换或 fresh deploy，直到接受一个 peer 或失败。
 对应延迟记录的 `trigger` 为 `manual_switch`；如果随后触发 fresh deploy，后续记录
 使用 `fresh_redeploy`。也可直接运行 `peer_guard.py hourly --switch`，不能与 `--initial`
 同时使用。
 
-持续切换，直到找到不同于本轮起始 IP、且一分钟 P50 严格低于 160ms 的 peer：
+持续切换，直到找到不同于本轮起始 IP、且五分钟 P50 严格低于 160ms 的 peer：
 
 ```bash
 /home/ec2-user/hl/node/check_peer_now.sh --switch --different-ip --p50-below 160
 ```
 
 `--different-ip` 会在每次连回起始 IP 时直接再次断开，跳过对它的测量；其他 IP 则
-采集完整一分钟，不满足 P50 条件就继续切换。`--p50-below` 仅覆盖本次手动检查的
+采集完整五分钟，不满足 P50 条件就继续切换。`--p50-below` 仅覆盖本次手动检查的
 阈值，等于该值也不接受，定时检查默认仍为 P50 ≤ 165ms。每条测量记录会保存本次
 阈值、`accept_p50_comparison: "<"` 和 `selection.excluded_peer_ip`。该条件在 fresh
 deploy 后仍有效；整个流程受原有默认 6 小时超时限制，不保证一定存在符合条件的 peer。
 
-首次选 peer 时额外要求完整一分钟的均值严格低于 165ms，同时保留默认 P50 ≤ 165ms：
+首次选 peer 时额外要求完整五分钟的均值严格低于 165ms，同时保留默认 P50 ≤ 165ms：
 
 ```bash
 /home/ec2-user/hl/node/check_peer_now.sh --switch --mean-below 165 --switch-only
@@ -95,8 +95,8 @@ deploy 后仍有效；整个流程受原有默认 6 小时超时限制，不保�
 
 `--mean-below` 仅为本次手动筛选增加均值条件；均值等于阈值也不接受，不会过滤尖峰。
 为避免切换后的补块阶段主导初始均值，此模式先留出一个测量窗口的稳定时间（默认
-60 秒），再采集完整一分钟，窗口内的所有样本仍参与计算。这个额外等待仅用于本次
-均值初筛，普通手动切换和后续定时 P50 检查仍直接使用最近完整一分钟。
+300 秒），再采集完整五分钟，窗口内的所有样本仍参与计算。这个额外等待仅用于本次
+均值初筛，普通手动切换和后续定时 P50 检查仍直接使用最近完整五分钟。
 它不能与 `--p50-below` 同时使用。后续每 15 分钟的定时检查仍只按默认 P50 策略
 决策，允许均值短期波动。`--switch-only` 使本轮所有不合格窗口都只触发 peer 切换，
 即使 P50 超过 30 秒也不执行 fresh deploy；默认自动策略保持原样。

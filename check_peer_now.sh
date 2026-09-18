@@ -10,7 +10,7 @@ usage() {
 Usage: check_peer_now.sh [--switch [--different-ip] [--p50-below MS | --mean-below MS] [--switch-only]]
 
 Immediately ask peer_guard to evaluate the current live ABCI peer using its
-latest complete one-minute node_ingress window. With --switch, first disconnect
+latest complete five-minute node_ingress window by default. With --switch, first disconnect
 the current outbound ABCI peer regardless of latency, then check the new session.
 The node selects the replacement and may reconnect to the same IP.
 peer_guard decides the action from P50:
@@ -27,8 +27,8 @@ is accepted or the check fails. An active deployment or check is never interrupt
 
   --different-ip   Keep switching whenever the starting IP reconnects.
   --p50-below MS   Accept only P50 strictly below MS for this manual run.
-  --mean-below MS  Also require the full-minute mean strictly below MS for this run.
-                  Allow one minute to settle before measuring the next full minute.
+  --mean-below MS  Also require the full-window mean strictly below MS for this run.
+                  Allow one window to settle, then measure another (5 minutes each by default).
   --switch-only   Rotate rejected peers without a fresh deployment.
 
 Example: check_peer_now.sh --switch --different-ip --p50-below 160

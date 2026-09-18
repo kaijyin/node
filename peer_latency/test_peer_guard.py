@@ -70,6 +70,14 @@ def config(root: Path) -> GuardConfig:
     )
 
 
+class GuardConfigurationTest(unittest.TestCase):
+    def test_default_window_is_five_minutes_and_can_be_overridden(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(GuardConfig.from_environment().measurement_seconds, 300)
+            with patch.dict(os.environ, {"HL_PEER_GUARD_MEASUREMENT_SECONDS": "120"}):
+                self.assertEqual(GuardConfig.from_environment().measurement_seconds, 120)
+
+
 class TimerConfigurationTest(unittest.TestCase):
     def test_systemd_timer_checks_every_fifteen_minutes(self) -> None:
         path = Path(__file__).parent / "systemd" / "hyperliquid-peer-guard.timer"
@@ -244,6 +252,52 @@ class PeerGuardFlowTest(unittest.TestCase):
             container_id="container",
         )
         return PeerContext(peer_ip, "container", 123, session)
+
+    def test_five_minute_window_waits_and_absorbs_a_bad_final_minute(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(config(Path(temporary)), measurement_seconds=300,
+                                   poll_seconds=0.0001)
+            guard.journal = SummaryJournal(Path(temporary) / "summary", guard.config)
+            guard.context_is_current = Mock(return_value=True)
+            guard.fresh = Mock(return_value=True)
+            values = [block(second, 300 if second >= 240 else 100, second + 1)
+                      for second in range(301)]
+            guard.blocks_since = Mock(side_effect=[values[:61], values])
+            context = self.context("1.1.1.1", "five-minutes")
+            window = guard.wait_for_measurement(context, time.monotonic() + 10)
+            self.assertEqual(guard.blocks_since.call_count, 2)
+            self.assertEqual(window, values)
+            self.assertEqual(summarize(exact_trailing_window(values, 60), ())["p50_ms"], 300)
+            result = guard.observation("hourly", context, window)
+            self.assertEqual(result["measurement"]["duration_seconds"], 300)
+            self.assertEqual(result["node_ingress_ms"]["p50_ms"], 100)
+            self.assertEqual(result["action"], "keep_peer")
+
+    def test_five_minute_mean_selection_budgets_settling_and_measurement(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(config(Path(temporary)), measurement_seconds=300,
+                                   accept_mean_ms=165, poll_seconds=60)
+            guard.context_is_current = Mock(return_value=True)
+            guard.fresh = Mock(return_value=True)
+            values = [block(second, 160, second + 1) for second in range(601)]
+            context = self.context("1.1.1.1", "five-minute-mean")
+            context = replace(context, session=replace(
+                context.session, first_begin_ns=values[0].begin_ns
+            ))
+            elapsed = [0.0]
+            def sleep(seconds):
+                elapsed[0] += seconds
+            guard.blocks_since = lambda _context, lower: [
+                value for value in values[:int(elapsed[0]) + 1] if value.begin_ns >= lower
+            ]
+            with patch("peer_guard.time.monotonic", side_effect=lambda: elapsed[0]), patch(
+                "peer_guard.time.sleep", side_effect=sleep
+            ), patch("peer_guard.log"):
+                window = guard.wait_for_measurement(context, 1000)
+            self.assertEqual(elapsed[0], 600)
+            self.assertEqual(window, values[300:])
 
     def test_manual_switch_checks_new_session_even_when_same_ip_reconnects(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
