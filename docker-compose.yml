@@ -165,10 +165,9 @@ services:
       - --broadcast-capacity
       - "1024"
       - --streams
-      - l2Book,l4Book,triggerOrders,twapOrders,l4_full,trades,user
+      - l4Book,triggerOrders,twapOrders,l4_full,fills,user,replicaActions,markPx
       - --coins
       - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,xyz:CL,xyz:SILVER,xyz:SPCX,xyz:SNDK,xyz:GOLD
-      - --disable-periodic-snapshot-validation
     volumes:
       - type: bind
         source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
