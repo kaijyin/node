@@ -1,6 +1,6 @@
 {
   "schema_version": 5,
-  "updated_at": "2026-09-21T02:16:56.646717Z",
+  "updated_at": "2026-09-21T12:03:02.601979Z",
   "metric": {
     "name": "node_ingress",
     "definition": "begin_block_wall_time - block_time",
@@ -17,11 +17,11 @@
     "warmup_only_after_fresh_deploy": true,
     "retry_after_rejection": true
   },
-  "observation_count": 1863,
-  "accepted_count": 1466,
-  "rejected_count": 397,
-  "peer_switch_count": 355,
-  "fresh_deploy_count": 41,
+  "observation_count": 1908,
+  "accepted_count": 1502,
+  "rejected_count": 406,
+  "peer_switch_count": 363,
+  "fresh_deploy_count": 42,
   "observations": [
     {
       "sequence": 1,
@@ -69015,6 +69015,1671 @@
         "max_ms": 679.443232,
         "over_accept_threshold_count": 959,
         "over_accept_threshold_percent": 22.698224852071007,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1864,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T02:31:57.820671Z",
+      "measurement": {
+        "started_at": "2026-09-21T02:26:57.365889159",
+        "finished_at": "2026-09-21T02:31:57.466817549",
+        "duration_seconds": 300.10092839,
+        "first_height": 1155250064,
+        "last_height": 1155254210,
+        "max_sample_gap_seconds": 0.40257505
+      },
+      "node_ingress_ms": {
+        "count": 4147,
+        "mean_ms": 170.76961675379792,
+        "stdev_ms": 63.023035279722556,
+        "p50_ms": 157.959956,
+        "p95_ms": 219.9937923999999,
+        "p99_ms": 576.6543890999997,
+        "min_ms": 119.89015,
+        "max_ms": 771.210223,
+        "over_accept_threshold_count": 1177,
+        "over_accept_threshold_percent": 28.381962864721487,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1865,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T02:47:00.408050Z",
+      "measurement": {
+        "started_at": "2026-09-21T02:41:59.813602728",
+        "finished_at": "2026-09-21T02:46:59.863949119",
+        "duration_seconds": 300.050346391,
+        "first_height": 1155262672,
+        "last_height": 1155266828,
+        "max_sample_gap_seconds": 0.717639321
+      },
+      "node_ingress_ms": {
+        "count": 4157,
+        "mean_ms": 164.81129922203513,
+        "stdev_ms": 35.87203616560154,
+        "p50_ms": 157.931233,
+        "p95_ms": 203.6008554,
+        "p99_ms": 318.724600799999,
+        "min_ms": 119.104784,
+        "max_ms": 798.175775,
+        "over_accept_threshold_count": 1259,
+        "over_accept_threshold_percent": 30.28626413278807,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1866,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T03:02:00.296913Z",
+      "measurement": {
+        "started_at": "2026-09-21T02:56:59.669945332",
+        "finished_at": "2026-09-21T03:01:59.722998459",
+        "duration_seconds": 300.053053127,
+        "first_height": 1155275350,
+        "last_height": 1155279465,
+        "max_sample_gap_seconds": 2.844009889
+      },
+      "node_ingress_ms": {
+        "count": 4116,
+        "mean_ms": 218.19997549975704,
+        "stdev_ms": 285.99620614489226,
+        "p50_ms": 158.178007,
+        "p95_ms": 346.02522975,
+        "p99_ms": 1925.49675115,
+        "min_ms": 90.883044,
+        "max_ms": 2926.935244,
+        "over_accept_threshold_count": 1259,
+        "over_accept_threshold_percent": 30.587949465500486,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1867,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T03:17:00.888028Z",
+      "measurement": {
+        "started_at": "2026-09-21T03:12:00.061472472",
+        "finished_at": "2026-09-21T03:17:00.070590354",
+        "duration_seconds": 300.009117882,
+        "first_height": 1155288049,
+        "last_height": 1155292318,
+        "max_sample_gap_seconds": 0.367761631
+      },
+      "node_ingress_ms": {
+        "count": 4270,
+        "mean_ms": 162.2605473419204,
+        "stdev_ms": 30.623857023816186,
+        "p50_ms": 157.296421,
+        "p95_ms": 186.95147394999998,
+        "p99_ms": 255.8133765900004,
+        "min_ms": 119.795056,
+        "max_ms": 666.879553,
+        "over_accept_threshold_count": 948,
+        "over_accept_threshold_percent": 22.201405152224826,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1868,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T03:32:03.107153Z",
+      "measurement": {
+        "started_at": "2026-09-21T03:27:01.907317424",
+        "finished_at": "2026-09-21T03:32:01.948759078",
+        "duration_seconds": 300.041441654,
+        "first_height": 1155300624,
+        "last_height": 1155304876,
+        "max_sample_gap_seconds": 0.748250938
+      },
+      "node_ingress_ms": {
+        "count": 4253,
+        "mean_ms": 180.6269056158006,
+        "stdev_ms": 106.26149619119735,
+        "p50_ms": 158.862377,
+        "p95_ms": 258.16243779999996,
+        "p99_ms": 860.5216818799976,
+        "min_ms": 121.652619,
+        "max_ms": 1251.181371,
+        "over_accept_threshold_count": 1354,
+        "over_accept_threshold_percent": 31.8363508111921,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1869,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T03:47:03.766581Z",
+      "measurement": {
+        "started_at": "2026-09-21T03:42:02.783602057",
+        "finished_at": "2026-09-21T03:47:02.841260972",
+        "duration_seconds": 300.057658915,
+        "first_height": 1155313357,
+        "last_height": 1155317546,
+        "max_sample_gap_seconds": 0.272356141
+      },
+      "node_ingress_ms": {
+        "count": 4190,
+        "mean_ms": 158.89241406825775,
+        "stdev_ms": 15.46201744633531,
+        "p50_ms": 156.7324255,
+        "p95_ms": 181.56863879999995,
+        "p99_ms": 218.25323205999993,
+        "min_ms": 119.878675,
+        "max_ms": 352.674999,
+        "over_accept_threshold_count": 904,
+        "over_accept_threshold_percent": 21.575178997613364,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1870,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T04:02:04.387065Z",
+      "measurement": {
+        "started_at": "2026-09-21T03:57:03.135152731",
+        "finished_at": "2026-09-21T04:02:03.190776316",
+        "duration_seconds": 300.055623585,
+        "first_height": 1155326123,
+        "last_height": 1155330380,
+        "max_sample_gap_seconds": 2.94936696
+      },
+      "node_ingress_ms": {
+        "count": 4258,
+        "mean_ms": 184.75878195655235,
+        "stdev_ms": 207.4446501111957,
+        "p50_ms": 156.85555,
+        "p95_ms": 183.11360464999993,
+        "p99_ms": 1540.7722559300032,
+        "min_ms": 122.813754,
+        "max_ms": 3036.07715,
+        "over_accept_threshold_count": 827,
+        "over_accept_threshold_percent": 19.42226397369657,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1871,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T04:17:05.321586Z",
+      "measurement": {
+        "started_at": "2026-09-21T04:12:04.116471375",
+        "finished_at": "2026-09-21T04:17:04.132985378",
+        "duration_seconds": 300.016514003,
+        "first_height": 1155338792,
+        "last_height": 1155343102,
+        "max_sample_gap_seconds": 0.310891005
+      },
+      "node_ingress_ms": {
+        "count": 4311,
+        "mean_ms": 160.08520999234517,
+        "stdev_ms": 17.931054467529073,
+        "p50_ms": 157.511954,
+        "p95_ms": 181.9205545,
+        "p99_ms": 225.88795739999952,
+        "min_ms": 120.630618,
+        "max_ms": 425.243006,
+        "over_accept_threshold_count": 991,
+        "over_accept_threshold_percent": 22.987705868707955,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1872,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T04:32:06.287978Z",
+      "measurement": {
+        "started_at": "2026-09-21T04:27:05.009093777",
+        "finished_at": "2026-09-21T04:32:05.049076530",
+        "duration_seconds": 300.039982753,
+        "first_height": 1155351667,
+        "last_height": 1155356017,
+        "max_sample_gap_seconds": 0.319263517
+      },
+      "node_ingress_ms": {
+        "count": 4351,
+        "mean_ms": 161.30964894254194,
+        "stdev_ms": 30.358517520115235,
+        "p50_ms": 156.934239,
+        "p95_ms": 179.57005299999997,
+        "p99_ms": 288.013712,
+        "min_ms": 119.668478,
+        "max_ms": 598.860007,
+        "over_accept_threshold_count": 827,
+        "over_accept_threshold_percent": 19.007124798896804,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1873,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T04:47:07.559390Z",
+      "measurement": {
+        "started_at": "2026-09-21T04:42:06.127596057",
+        "finished_at": "2026-09-21T04:47:06.149392162",
+        "duration_seconds": 300.021796105,
+        "first_height": 1155364409,
+        "last_height": 1155368608,
+        "max_sample_gap_seconds": 0.18603171
+      },
+      "node_ingress_ms": {
+        "count": 4200,
+        "mean_ms": 157.14886257166665,
+        "stdev_ms": 12.635542039513329,
+        "p50_ms": 156.6395865,
+        "p95_ms": 176.69450909999998,
+        "p99_ms": 193.46543742000006,
+        "min_ms": 118.048101,
+        "max_ms": 272.116811,
+        "over_accept_threshold_count": 925,
+        "over_accept_threshold_percent": 22.023809523809526,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1874,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T05:02:08.631843Z",
+      "measurement": {
+        "started_at": "2026-09-21T04:57:07.041227967",
+        "finished_at": "2026-09-21T05:02:07.096425974",
+        "duration_seconds": 300.055198007,
+        "first_height": 1155377158,
+        "last_height": 1155381441,
+        "max_sample_gap_seconds": 3.025155914
+      },
+      "node_ingress_ms": {
+        "count": 4284,
+        "mean_ms": 190.92957362791785,
+        "stdev_ms": 249.45858202133672,
+        "p50_ms": 157.2244555,
+        "p95_ms": 187.48854674999998,
+        "p99_ms": 1872.8151706800006,
+        "min_ms": 119.730916,
+        "max_ms": 3106.049575,
+        "over_accept_threshold_count": 977,
+        "over_accept_threshold_percent": 22.80578898225957,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1875,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T05:17:09.910227Z",
+      "measurement": {
+        "started_at": "2026-09-21T05:12:08.068585369",
+        "finished_at": "2026-09-21T05:17:08.119497240",
+        "duration_seconds": 300.050911871,
+        "first_height": 1155389829,
+        "last_height": 1155394122,
+        "max_sample_gap_seconds": 0.274015289
+      },
+      "node_ingress_ms": {
+        "count": 4294,
+        "mean_ms": 160.42506034839312,
+        "stdev_ms": 21.538436648890176,
+        "p50_ms": 157.09534,
+        "p95_ms": 181.49659315,
+        "p99_ms": 268.78856814999983,
+        "min_ms": 121.116511,
+        "max_ms": 394.244068,
+        "over_accept_threshold_count": 941,
+        "over_accept_threshold_percent": 21.91429902189101,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1876,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T05:32:18.053359Z",
+      "measurement": {
+        "started_at": "2026-09-21T05:27:15.353942013",
+        "finished_at": "2026-09-21T05:32:15.426028707",
+        "duration_seconds": 300.072086694,
+        "first_height": 1155402688,
+        "last_height": 1155406808,
+        "max_sample_gap_seconds": 0.958064215
+      },
+      "node_ingress_ms": {
+        "count": 4121,
+        "mean_ms": 169.73729733559816,
+        "stdev_ms": 66.38647430347706,
+        "p50_ms": 158.681394,
+        "p95_ms": 202.511633,
+        "p99_ms": 546.4264256,
+        "min_ms": 120.614758,
+        "max_ms": 1054.65397,
+        "over_accept_threshold_count": 1304,
+        "over_accept_threshold_percent": 31.642805144382432,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1877,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T05:47:23.288438Z",
+      "measurement": {
+        "started_at": "2026-09-21T05:42:19.226858775",
+        "finished_at": "2026-09-21T05:47:19.294720494",
+        "duration_seconds": 300.067861719,
+        "first_height": 1155415244,
+        "last_height": 1155419414,
+        "max_sample_gap_seconds": 0.370532421
+      },
+      "node_ingress_ms": {
+        "count": 4171,
+        "mean_ms": 171.47226648405658,
+        "stdev_ms": 101.92202491320738,
+        "p50_ms": 158.158926,
+        "p95_ms": 188.815976,
+        "p99_ms": 833.6114800000018,
+        "min_ms": 119.457253,
+        "max_ms": 1325.410452,
+        "over_accept_threshold_count": 1196,
+        "over_accept_threshold_percent": 28.674178853991847,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1878,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T06:02:13.316057Z",
+      "measurement": {
+        "started_at": "2026-09-21T05:57:11.170376366",
+        "finished_at": "2026-09-21T06:02:11.173246559",
+        "duration_seconds": 300.002870193,
+        "first_height": 1155427766,
+        "last_height": 1155431922,
+        "max_sample_gap_seconds": 3.427023759
+      },
+      "node_ingress_ms": {
+        "count": 4157,
+        "mean_ms": 212.5685680165985,
+        "stdev_ms": 283.6560345695829,
+        "p50_ms": 157.808665,
+        "p95_ms": 371.79721499999914,
+        "p99_ms": 1630.078555879993,
+        "min_ms": 121.01871,
+        "max_ms": 3532.004686,
+        "over_accept_threshold_count": 1237,
+        "over_accept_threshold_percent": 29.757036324272313,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1879,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T06:17:14.517476Z",
+      "measurement": {
+        "started_at": "2026-09-21T06:12:12.106734621",
+        "finished_at": "2026-09-21T06:17:12.181093345",
+        "duration_seconds": 300.074358724,
+        "first_height": 1155440382,
+        "last_height": 1155444545,
+        "max_sample_gap_seconds": 4.280315455
+      },
+      "node_ingress_ms": {
+        "count": 4164,
+        "mean_ms": 283.5383253088376,
+        "stdev_ms": 497.959523051078,
+        "p50_ms": 159.73525999999998,
+        "p95_ms": 1105.102256549997,
+        "p99_ms": 3092.5717596299996,
+        "min_ms": 118.779738,
+        "max_ms": 4367.260888,
+        "over_accept_threshold_count": 1527,
+        "over_accept_threshold_percent": 36.671469740634,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1880,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T06:32:16.038235Z",
+      "measurement": {
+        "started_at": "2026-09-21T06:27:13.547704409",
+        "finished_at": "2026-09-21T06:32:13.608697389",
+        "duration_seconds": 300.06099298,
+        "first_height": 1155452661,
+        "last_height": 1155456711,
+        "max_sample_gap_seconds": 0.645884979
+      },
+      "node_ingress_ms": {
+        "count": 4051,
+        "mean_ms": 169.40307915304862,
+        "stdev_ms": 47.296723239149564,
+        "p50_ms": 158.74671,
+        "p95_ms": 226.28140100000002,
+        "p99_ms": 416.4765735,
+        "min_ms": 120.142321,
+        "max_ms": 729.926485,
+        "over_accept_threshold_count": 1320,
+        "over_accept_threshold_percent": 32.58454702542582,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1881,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T06:47:26.709511Z",
+      "measurement": {
+        "started_at": "2026-09-21T06:42:23.922076567",
+        "finished_at": "2026-09-21T06:47:23.981098204",
+        "duration_seconds": 300.059021637,
+        "first_height": 1155465133,
+        "last_height": 1155469351,
+        "max_sample_gap_seconds": 1.176659919
+      },
+      "node_ingress_ms": {
+        "count": 4219,
+        "mean_ms": 192.71717331808483,
+        "stdev_ms": 155.2288712695949,
+        "p50_ms": 159.479126,
+        "p95_ms": 294.2921459999998,
+        "p99_ms": 1254.6851317399996,
+        "min_ms": 118.607206,
+        "max_ms": 1509.091935,
+        "over_accept_threshold_count": 1469,
+        "over_accept_threshold_percent": 34.81867741170893,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1882,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T07:02:18.273871Z",
+      "measurement": {
+        "started_at": "2026-09-21T06:57:15.606088592",
+        "finished_at": "2026-09-21T07:02:15.643598387",
+        "duration_seconds": 300.037509795,
+        "first_height": 1155477773,
+        "last_height": 1155481822,
+        "max_sample_gap_seconds": 3.260615105
+      },
+      "node_ingress_ms": {
+        "count": 4050,
+        "mean_ms": 208.41528548765433,
+        "stdev_ms": 261.78278119514664,
+        "p50_ms": 159.6165135,
+        "p95_ms": 283.9879678499994,
+        "p99_ms": 1523.7552205599845,
+        "min_ms": 119.577995,
+        "max_ms": 3284.308953,
+        "over_accept_threshold_count": 1489,
+        "over_accept_threshold_percent": 36.76543209876543,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1883,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T07:17:18.469750Z",
+      "measurement": {
+        "started_at": "2026-09-21T07:12:15.962302390",
+        "finished_at": "2026-09-21T07:17:15.997688323",
+        "duration_seconds": 300.035385933,
+        "first_height": 1155490204,
+        "last_height": 1155494410,
+        "max_sample_gap_seconds": 0.41582081
+      },
+      "node_ingress_ms": {
+        "count": 4207,
+        "mean_ms": 164.96929646612787,
+        "stdev_ms": 42.65896315122569,
+        "p50_ms": 157.604912,
+        "p95_ms": 192.64920439999997,
+        "p99_ms": 397.10592591999966,
+        "min_ms": 120.371511,
+        "max_ms": 679.282908,
+        "over_accept_threshold_count": 991,
+        "over_accept_threshold_percent": 23.555978131685286,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1884,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T07:32:26.415923Z",
+      "measurement": {
+        "started_at": "2026-09-21T07:27:23.192580776",
+        "finished_at": "2026-09-21T07:32:23.498309833",
+        "duration_seconds": 300.305729057,
+        "first_height": 1155502857,
+        "last_height": 1155507198,
+        "max_sample_gap_seconds": 0.74756066
+      },
+      "node_ingress_ms": {
+        "count": 4342,
+        "mean_ms": 209.58265848272686,
+        "stdev_ms": 197.67856746073986,
+        "p50_ms": 158.974037,
+        "p95_ms": 452.48933309999916,
+        "p99_ms": 1360.94114717,
+        "min_ms": 121.301599,
+        "max_ms": 1607.19401,
+        "over_accept_threshold_count": 1402,
+        "over_accept_threshold_percent": 32.28926761860894,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1885,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T07:47:21.743628Z",
+      "measurement": {
+        "started_at": "2026-09-21T07:42:18.487066561",
+        "finished_at": "2026-09-21T07:47:18.531056817",
+        "duration_seconds": 300.043990256,
+        "first_height": 1155515515,
+        "last_height": 1155519594,
+        "max_sample_gap_seconds": 1.005995517
+      },
+      "node_ingress_ms": {
+        "count": 4080,
+        "mean_ms": 168.94500619681372,
+        "stdev_ms": 58.75413736338569,
+        "p50_ms": 158.61434050000003,
+        "p95_ms": 209.49429114999987,
+        "p99_ms": 404.98220241000047,
+        "min_ms": 121.421368,
+        "max_ms": 1085.90537,
+        "over_accept_threshold_count": 1253,
+        "over_accept_threshold_percent": 30.71078431372549,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1886,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:02:22.091604Z",
+      "measurement": {
+        "started_at": "2026-09-21T07:57:19.096019755",
+        "finished_at": "2026-09-21T08:02:19.107746063",
+        "duration_seconds": 300.011726308,
+        "first_height": 1155528091,
+        "last_height": 1155532335,
+        "max_sample_gap_seconds": 3.175249395
+      },
+      "node_ingress_ms": {
+        "count": 4245,
+        "mean_ms": 254.71657594770315,
+        "stdev_ms": 451.1795824228307,
+        "p50_ms": 159.523337,
+        "p95_ms": 649.5488079999982,
+        "p99_ms": 3052.8652293600003,
+        "min_ms": 119.850927,
+        "max_ms": 3433.174398,
+        "over_accept_threshold_count": 1410,
+        "over_accept_threshold_percent": 33.21554770318021,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1887,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:17:22.958121Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:12:19.896297957",
+        "finished_at": "2026-09-21T08:17:19.971422525",
+        "duration_seconds": 300.075124568,
+        "first_height": 1155540750,
+        "last_height": 1155544982,
+        "max_sample_gap_seconds": 0.288086504
+      },
+      "node_ingress_ms": {
+        "count": 4233,
+        "mean_ms": 161.0470242927002,
+        "stdev_ms": 22.1668296664125,
+        "p50_ms": 158.071547,
+        "p95_ms": 183.87753479999998,
+        "p99_ms": 217.5224923600003,
+        "min_ms": 120.884618,
+        "max_ms": 468.955725,
+        "over_accept_threshold_count": 1019,
+        "over_accept_threshold_percent": 24.07276163477439,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1888,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:32:24.553069Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:27:21.078699278",
+        "finished_at": "2026-09-21T08:32:21.098705627",
+        "duration_seconds": 300.020006349,
+        "first_height": 1155553404,
+        "last_height": 1155557628,
+        "max_sample_gap_seconds": 0.33426457
+      },
+      "node_ingress_ms": {
+        "count": 4225,
+        "mean_ms": 161.86001393159762,
+        "stdev_ms": 17.272772079811666,
+        "p50_ms": 159.130626,
+        "p95_ms": 187.7264678,
+        "p99_ms": 227.05321564000005,
+        "min_ms": 118.994799,
+        "max_ms": 358.625829,
+        "over_accept_threshold_count": 1301,
+        "over_accept_threshold_percent": 30.792899408284022,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1889,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "d7c102035a9ac2c11f860579ebedee34",
+      "connected_at": "2026-09-21T02:02:05.717464593Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:47:25.788244Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:42:22.316200802",
+        "finished_at": "2026-09-21T08:47:22.325546244",
+        "duration_seconds": 300.009345442,
+        "first_height": 1155565974,
+        "last_height": 1155570205,
+        "max_sample_gap_seconds": 0.517459644
+      },
+      "node_ingress_ms": {
+        "count": 4232,
+        "mean_ms": 295.60498862358224,
+        "stdev_ms": 308.0115399376529,
+        "p50_ms": 178.700682,
+        "p95_ms": 955.2407903999999,
+        "p99_ms": 1649.6572906099993,
+        "min_ms": 120.073059,
+        "max_ms": 1821.341327,
+        "over_accept_threshold_count": 2932,
+        "over_accept_threshold_percent": 69.28166351606805,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1890,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "47.74.35.125",
+      "session_event_id": "121011363749ae0c30020b0753fb104c",
+      "connected_at": "2026-09-21T08:47:26.049257099Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:52:27.883674Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:47:27.729554890",
+        "finished_at": "2026-09-21T08:52:27.755694826",
+        "duration_seconds": 300.026139936,
+        "first_height": 1155570280,
+        "last_height": 1155574537,
+        "max_sample_gap_seconds": 0.259317016
+      },
+      "node_ingress_ms": {
+        "count": 4258,
+        "mean_ms": 193.85849016251763,
+        "stdev_ms": 66.32560598993885,
+        "p50_ms": 177.80528900000002,
+        "p95_ms": 277.8703843,
+        "p99_ms": 442.62894147000054,
+        "min_ms": 124.794227,
+        "max_ms": 955.617047,
+        "over_accept_threshold_count": 3387,
+        "over_accept_threshold_percent": 79.54438703616721,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1891,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "47.74.35.125",
+      "session_event_id": "ec290d053e47beb21923b28a518638b8",
+      "connected_at": "2026-09-21T08:52:28.118937337Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T08:57:29.903237Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:52:29.783337629",
+        "finished_at": "2026-09-21T08:57:29.785305252",
+        "duration_seconds": 300.001967623,
+        "first_height": 1155574561,
+        "last_height": 1155578672,
+        "max_sample_gap_seconds": 0.395946771
+      },
+      "node_ingress_ms": {
+        "count": 4112,
+        "mean_ms": 181.40066566926072,
+        "stdev_ms": 41.73202385523612,
+        "p50_ms": 172.231879,
+        "p95_ms": 233.25833749999995,
+        "p99_ms": 364.8832163199996,
+        "min_ms": 126.498613,
+        "max_ms": 732.011408,
+        "over_accept_threshold_count": 2878,
+        "over_accept_threshold_percent": 69.99027237354086,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1892,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "0c0e3b036d301ccdac02a46a103b72ac",
+      "connected_at": "2026-09-21T08:57:40.140505092Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:02:40.662978Z",
+      "measurement": {
+        "started_at": "2026-09-21T08:57:40.437503236",
+        "finished_at": "2026-09-21T09:02:40.482182677",
+        "duration_seconds": 300.044679441,
+        "first_height": 1155578678,
+        "last_height": 1155583070,
+        "max_sample_gap_seconds": 3.187837105
+      },
+      "node_ingress_ms": {
+        "count": 4393,
+        "mean_ms": 512.1132963974505,
+        "stdev_ms": 1310.5118528330183,
+        "p50_ms": 166.587642,
+        "p95_ms": 2662.8647317999935,
+        "p99_ms": 8230.30409932,
+        "min_ms": 121.611133,
+        "max_ms": 10417.306197,
+        "over_accept_threshold_count": 2342,
+        "over_accept_threshold_percent": 53.31208741179149,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1893,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "52e602af5dde98b1d4236084381b4daa",
+      "connected_at": "2026-09-21T09:02:50.929034275Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:07:53.332049Z",
+      "measurement": {
+        "started_at": "2026-09-21T09:02:53.101045480",
+        "finished_at": "2026-09-21T09:07:53.111033412",
+        "duration_seconds": 300.009987932,
+        "first_height": 1155583117,
+        "last_height": 1155587475,
+        "max_sample_gap_seconds": 1.027742781
+      },
+      "node_ingress_ms": {
+        "count": 4359,
+        "mean_ms": 426.9542632782748,
+        "stdev_ms": 1210.070833299892,
+        "p50_ms": 161.859007,
+        "p95_ms": 1014.5348945999832,
+        "p99_ms": 7605.288696300004,
+        "min_ms": 118.504023,
+        "max_ms": 9317.050231,
+        "over_accept_threshold_count": 1821,
+        "over_accept_threshold_percent": 41.77563661390227,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1894,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "52e602af5dde98b1d4236084381b4daa",
+      "connected_at": "2026-09-21T09:02:50.929034275Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:07:54.249478Z",
+      "measurement": {
+        "started_at": "2026-09-21T09:02:54.067606242",
+        "finished_at": "2026-09-21T09:07:54.119368712",
+        "duration_seconds": 300.05176247,
+        "first_height": 1155583146,
+        "last_height": 1155587486,
+        "max_sample_gap_seconds": 1.027742781
+      },
+      "node_ingress_ms": {
+        "count": 4341,
+        "mean_ms": 371.5134479737388,
+        "stdev_ms": 1008.6762881719646,
+        "p50_ms": 161.763859,
+        "p95_ms": 604.865995,
+        "p99_ms": 6570.969160800015,
+        "min_ms": 118.504023,
+        "max_ms": 7862.36096,
+        "over_accept_threshold_count": 1793,
+        "over_accept_threshold_percent": 41.30384703985257,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1895,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "52e602af5dde98b1d4236084381b4daa",
+      "connected_at": "2026-09-21T09:02:50.929034275Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:22:54.551019Z",
+      "measurement": {
+        "started_at": "2026-09-21T09:17:54.189295931",
+        "finished_at": "2026-09-21T09:22:54.231283515",
+        "duration_seconds": 300.041987584,
+        "first_height": 1155595931,
+        "last_height": 1155600203,
+        "max_sample_gap_seconds": 0.540425766
+      },
+      "node_ingress_ms": {
+        "count": 4273,
+        "mean_ms": 168.8062818041189,
+        "stdev_ms": 68.55723826278641,
+        "p50_ms": 157.757746,
+        "p95_ms": 196.8763205999998,
+        "p99_ms": 478.22364707999435,
+        "min_ms": 120.996981,
+        "max_ms": 1021.238161,
+        "over_accept_threshold_count": 1163,
+        "over_accept_threshold_percent": 27.21741165457524,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1896,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "52e602af5dde98b1d4236084381b4daa",
+      "connected_at": "2026-09-21T09:02:50.929034275Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:37:55.498844Z",
+      "measurement": {
+        "started_at": "2026-09-21T09:32:55.085906647",
+        "finished_at": "2026-09-21T09:37:55.087714549",
+        "duration_seconds": 300.001807902,
+        "first_height": 1155608609,
+        "last_height": 1155612822,
+        "max_sample_gap_seconds": 0.394287591
+      },
+      "node_ingress_ms": {
+        "count": 4214,
+        "mean_ms": 252.11807033887044,
+        "stdev_ms": 294.33658017613317,
+        "p50_ms": 165.92170349999998,
+        "p95_ms": 811.8921227499999,
+        "p99_ms": 1938.47755975,
+        "min_ms": 119.280141,
+        "max_ms": 2121.852052,
+        "over_accept_threshold_count": 2192,
+        "over_accept_threshold_percent": 52.0170859041291,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1897,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "74ce55a5277abb88b7aa648e1b46b7f5",
+      "connected_at": "2026-09-21T09:37:55.741381341Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T09:42:57.508645Z",
+      "measurement": {
+        "started_at": "2026-09-21T09:37:57.297758621",
+        "finished_at": "2026-09-21T09:42:57.323795019",
+        "duration_seconds": 300.026036398,
+        "first_height": 1155612855,
+        "last_height": 1155617004,
+        "max_sample_gap_seconds": 0.325671601
+      },
+      "node_ingress_ms": {
+        "count": 4150,
+        "mean_ms": 358.1841345395181,
+        "stdev_ms": 529.3534867131018,
+        "p50_ms": 168.9561865,
+        "p95_ms": 1612.14077545,
+        "p99_ms": 2806.47067014,
+        "min_ms": 123.419842,
+        "max_ms": 3028.176007,
+        "over_accept_threshold_count": 2395,
+        "over_accept_threshold_percent": 57.71084337349398,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1898,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "84150d8e48806f69f9d04492a55183c6",
+      "connected_at": "2026-09-21T10:03:44.101257324Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:08:45.745349Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:03:45.562986260",
+        "finished_at": "2026-09-21T10:08:45.574456762",
+        "duration_seconds": 300.011470502,
+        "first_height": 1155632233,
+        "last_height": 1155638763,
+        "max_sample_gap_seconds": 0.2683088
+      },
+      "node_ingress_ms": {
+        "count": 6531,
+        "mean_ms": 44661.654069411576,
+        "stdev_ms": 54254.63242435106,
+        "p50_ms": 11770.793739,
+        "p95_ms": 149128.244062,
+        "p99_ms": 161009.7804173,
+        "min_ms": 121.492501,
+        "max_ms": 163529.629333,
+        "over_accept_threshold_count": 4526,
+        "over_accept_threshold_percent": 69.30026029704486,
+        "over_fresh_deploy_threshold_count": 2866,
+        "over_fresh_deploy_threshold_percent": 43.88301944572041
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1899,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "switch_peer",
+      "peer_ip": "47.74.35.125",
+      "session_event_id": "600fe4cc3d66f1cf1b83f04ca3df956f",
+      "connected_at": "2026-09-21T10:08:45.996448139Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:13:47.705206Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:08:47.571965512",
+        "finished_at": "2026-09-21T10:13:47.575256914",
+        "duration_seconds": 300.003291402,
+        "first_height": 1155638789,
+        "last_height": 1155643071,
+        "max_sample_gap_seconds": 0.314184454
+      },
+      "node_ingress_ms": {
+        "count": 4283,
+        "mean_ms": 170.8130843191688,
+        "stdev_ms": 24.033234692904987,
+        "p50_ms": 166.628613,
+        "p95_ms": 198.70534919999997,
+        "p99_ms": 279.80025816000017,
+        "min_ms": 125.544672,
+        "max_ms": 487.877179,
+        "over_accept_threshold_count": 2461,
+        "over_accept_threshold_percent": 57.45972449217838,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1900,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "6ccc277c9cb8664c83210853a99f2d26",
+      "connected_at": "2026-09-21T10:13:57.933058664Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:19:00.059194Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:13:59.910407",
+        "finished_at": "2026-09-21T10:18:59.912743158",
+        "duration_seconds": 300.002336158,
+        "first_height": 1155643176,
+        "last_height": 1155647469,
+        "max_sample_gap_seconds": 0.267404628
+      },
+      "node_ingress_ms": {
+        "count": 4294,
+        "mean_ms": 231.46012113646947,
+        "stdev_ms": 483.7940191505621,
+        "p50_ms": 158.9305405,
+        "p95_ms": 210.75222004999998,
+        "p99_ms": 3403.1555339099837,
+        "min_ms": 88.195605,
+        "max_ms": 5322.155174,
+        "over_accept_threshold_count": 1264,
+        "over_accept_threshold_percent": 29.43642291569632,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1901,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "6ccc277c9cb8664c83210853a99f2d26",
+      "connected_at": "2026-09-21T10:13:57.933058664Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:19:00.717746Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:14:00.598976560",
+        "finished_at": "2026-09-21T10:19:00.614692586",
+        "duration_seconds": 300.015716026,
+        "first_height": 1155643204,
+        "last_height": 1155647477,
+        "max_sample_gap_seconds": 0.267404628
+      },
+      "node_ingress_ms": {
+        "count": 4274,
+        "mean_ms": 201.73212808142256,
+        "stdev_ms": 316.0183761677297,
+        "p50_ms": 158.88613900000001,
+        "p95_ms": 202.47949855,
+        "p99_ms": 1956.604802219971,
+        "min_ms": 88.195605,
+        "max_ms": 4140.531403,
+        "over_accept_threshold_count": 1237,
+        "over_accept_threshold_percent": 28.94244267664951,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1902,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "6ccc277c9cb8664c83210853a99f2d26",
+      "connected_at": "2026-09-21T10:13:57.933058664Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:34:01.419530Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:29:01.157044560",
+        "finished_at": "2026-09-21T10:34:01.184023420",
+        "duration_seconds": 300.02697886,
+        "first_height": 1155656017,
+        "last_height": 1155660259,
+        "max_sample_gap_seconds": 2.114687964
+      },
+      "node_ingress_ms": {
+        "count": 4243,
+        "mean_ms": 183.6334447110535,
+        "stdev_ms": 151.85854386410003,
+        "p50_ms": 158.907047,
+        "p95_ms": 242.5475233999999,
+        "p99_ms": 682.7615192799971,
+        "min_ms": 121.341868,
+        "max_ms": 2323.58743,
+        "over_accept_threshold_count": 1340,
+        "over_accept_threshold_percent": 31.581428234739573,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1903,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "fresh_deploy",
+      "peer_ip": "47.74.35.125",
+      "session_event_id": "7e42f561e9d20ecbdc9113431b3ac90d",
+      "connected_at": "2026-09-21T10:52:13.586234184Z",
+      "container_id": "d337ade52467b16cb6c134193b393f50f9e7bb7614542e0ec300330d55d56139",
+      "evaluated_at": "2026-09-21T10:57:24.164385Z",
+      "measurement": {
+        "started_at": "2026-09-21T10:52:23.846208512",
+        "finished_at": "2026-09-21T10:57:23.912060240",
+        "duration_seconds": 300.065851728,
+        "first_height": 1155670018,
+        "last_height": 1155680023,
+        "max_sample_gap_seconds": 0.386907608
+      },
+      "node_ingress_ms": {
+        "count": 10006,
+        "mean_ms": 154244.81677943745,
+        "stdev_ms": 135549.96832552596,
+        "p50_ms": 136506.78224149998,
+        "p95_ms": 382217.16227,
+        "p99_ms": 403388.3210687,
+        "min_ms": 126.657598,
+        "max_ms": 407820.026689,
+        "over_accept_threshold_count": 9067,
+        "over_accept_threshold_percent": 90.61563062162702,
+        "over_fresh_deploy_threshold_count": 6978,
+        "over_fresh_deploy_threshold_percent": 69.73815710573656
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1904,
+      "trigger": "fresh_redeploy",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "9a00b1067490243b4ef8597a2f97bd0f",
+      "connected_at": "2026-09-21T11:00:39.841112283Z",
+      "container_id": "b2c6aeb83af4b9a6f4ebf1409085b3bbdd5a8c289b0d6c9392e28bbad9d06e21",
+      "evaluated_at": "2026-09-21T11:07:58.657844Z",
+      "measurement": {
+        "started_at": "2026-09-21T11:02:58.432259866",
+        "finished_at": "2026-09-21T11:07:58.473928545",
+        "duration_seconds": 300.041668679,
+        "first_height": 1155684696,
+        "last_height": 1155688967,
+        "max_sample_gap_seconds": 0.489296709
+      },
+      "node_ingress_ms": {
+        "count": 4272,
+        "mean_ms": 163.43146395365167,
+        "stdev_ms": 29.12933039066272,
+        "p50_ms": 158.861477,
+        "p95_ms": 191.76007859999999,
+        "p99_ms": 267.6242714999998,
+        "min_ms": 119.275615,
+        "max_ms": 571.924974,
+        "over_accept_threshold_count": 1242,
+        "over_accept_threshold_percent": 29.073033707865168,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1905,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "9a00b1067490243b4ef8597a2f97bd0f",
+      "connected_at": "2026-09-21T11:00:39.841112283Z",
+      "container_id": "b2c6aeb83af4b9a6f4ebf1409085b3bbdd5a8c289b0d6c9392e28bbad9d06e21",
+      "evaluated_at": "2026-09-21T11:17:59.304262Z",
+      "measurement": {
+        "started_at": "2026-09-21T11:12:59.043393685",
+        "finished_at": "2026-09-21T11:17:59.074605568",
+        "duration_seconds": 300.031211883,
+        "first_height": 1155693178,
+        "last_height": 1155697393,
+        "max_sample_gap_seconds": 0.472109535
+      },
+      "node_ingress_ms": {
+        "count": 4216,
+        "mean_ms": 161.10017797106264,
+        "stdev_ms": 20.14738891677405,
+        "p50_ms": 158.689944,
+        "p95_ms": 185.15870375,
+        "p99_ms": 222.8191756500015,
+        "min_ms": 119.796077,
+        "max_ms": 583.502268,
+        "over_accept_threshold_count": 1140,
+        "over_accept_threshold_percent": 27.039848197343453,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1906,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "9a00b1067490243b4ef8597a2f97bd0f",
+      "connected_at": "2026-09-21T11:00:39.841112283Z",
+      "container_id": "b2c6aeb83af4b9a6f4ebf1409085b3bbdd5a8c289b0d6c9392e28bbad9d06e21",
+      "evaluated_at": "2026-09-21T11:33:00.486725Z",
+      "measurement": {
+        "started_at": "2026-09-21T11:28:00.131608630",
+        "finished_at": "2026-09-21T11:33:00.152371688",
+        "duration_seconds": 300.020763058,
+        "first_height": 1155705772,
+        "last_height": 1155710035,
+        "max_sample_gap_seconds": 0.584174577
+      },
+      "node_ingress_ms": {
+        "count": 4264,
+        "mean_ms": 168.55211146810507,
+        "stdev_ms": 56.057383589668945,
+        "p50_ms": 159.12868550000002,
+        "p95_ms": 198.13179419999997,
+        "p99_ms": 478.8811916599999,
+        "min_ms": 122.673962,
+        "max_ms": 1068.291187,
+        "over_accept_threshold_count": 1278,
+        "over_accept_threshold_percent": 29.9718574108818,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1907,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "9a00b1067490243b4ef8597a2f97bd0f",
+      "connected_at": "2026-09-21T11:00:39.841112283Z",
+      "container_id": "b2c6aeb83af4b9a6f4ebf1409085b3bbdd5a8c289b0d6c9392e28bbad9d06e21",
+      "evaluated_at": "2026-09-21T11:48:01.381110Z",
+      "measurement": {
+        "started_at": "2026-09-21T11:43:00.906528901",
+        "finished_at": "2026-09-21T11:48:00.912437616",
+        "duration_seconds": 300.005908715,
+        "first_height": 1155718431,
+        "last_height": 1155722708,
+        "max_sample_gap_seconds": 0.403358406
+      },
+      "node_ingress_ms": {
+        "count": 4278,
+        "mean_ms": 162.1580937307153,
+        "stdev_ms": 27.432835722677137,
+        "p50_ms": 157.942621,
+        "p95_ms": 186.14989344999998,
+        "p99_ms": 254.70429521999975,
+        "min_ms": 119.515599,
+        "max_ms": 506.444166,
+        "over_accept_threshold_count": 1030,
+        "over_accept_threshold_percent": 24.07667134174848,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1908,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "peer_ip": "13.115.55.131",
+      "session_event_id": "9a00b1067490243b4ef8597a2f97bd0f",
+      "connected_at": "2026-09-21T11:00:39.841112283Z",
+      "container_id": "b2c6aeb83af4b9a6f4ebf1409085b3bbdd5a8c289b0d6c9392e28bbad9d06e21",
+      "evaluated_at": "2026-09-21T12:03:02.600767Z",
+      "measurement": {
+        "started_at": "2026-09-21T11:58:01.943037924",
+        "finished_at": "2026-09-21T12:03:01.954128159",
+        "duration_seconds": 300.011090235,
+        "first_height": 1155731186,
+        "last_height": 1155735350,
+        "max_sample_gap_seconds": 2.933180679
+      },
+      "node_ingress_ms": {
+        "count": 4165,
+        "mean_ms": 282.2917699296519,
+        "stdev_ms": 474.0203063427522,
+        "p50_ms": 160.883343,
+        "p95_ms": 1418.3236821999994,
+        "p99_ms": 2758.6357397599995,
+        "min_ms": 122.52914,
+        "max_ms": 3007.445718,
+        "over_accept_threshold_count": 1634,
+        "over_accept_threshold_percent": 39.231692677070825,
         "over_fresh_deploy_threshold_count": 0,
         "over_fresh_deploy_threshold_percent": 0.0
       },

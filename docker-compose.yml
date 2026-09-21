@@ -165,7 +165,7 @@ services:
       - --broadcast-capacity
       - "1024"
       - --streams
-      - l4Book,triggerOrders,twapOrders,l4_full,fills,user,replicaActions,markPx
+      - l4Book,triggerOrders,trailingOrders,twapOrders,l4_full,fills,user,replicaActions,markPx
       - --coins
       - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,xyz:CL,xyz:SILVER,xyz:SPCX,xyz:SNDK,xyz:GOLD
     volumes:
