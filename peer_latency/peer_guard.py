@@ -3,9 +3,10 @@
 
 The ``record`` command continuously associates peer greetings with the first
 subsequent fast block. Only a fresh node deployment receives five minutes of
-free catch-up. Every normal check uses the latest complete, unfiltered five minutes:
-low latency is accepted, moderate latency rotates the live peer, and extreme
-latency starts a full fresh deployment before checking again.
+free catch-up. Every normal check uses the latest complete, unfiltered five minutes.
+Configured root peers are always measured and retained; for every other peer, low
+latency is accepted, moderate latency rotates the live peer, and extreme latency
+starts a full fresh deployment before checking again.
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ PEER_GREETING_RE = re.compile(
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 NODE_DIR = SCRIPT_DIR.parent
+WORKSPACE_DIR = NODE_DIR.parent
+DEFAULT_GOSSIP_CONFIG = WORKSPACE_DIR / "override_gossip_config.json"
 DEPLOY_LOCK_PATH = Path("/tmp/hyperliquid-node-deploy.lock")
 
 
@@ -136,6 +139,33 @@ def env_int(name: str, default: int) -> int:
     return value
 
 
+def load_root_peer_ips(path: Path) -> frozenset[str]:
+    """Load the exact root peer allowlist used by the node gossip config."""
+    try:
+        with path.open("r", encoding="utf-8") as source:
+            payload = json.load(source)
+    except FileNotFoundError as exc:
+        raise GuardError(f"gossip configuration is missing: {path}") from exc
+    except (OSError, json.JSONDecodeError) as exc:
+        raise GuardError(f"cannot read gossip configuration {path}: {exc}") from exc
+
+    roots = payload.get("root_node_ips") if isinstance(payload, dict) else None
+    if not isinstance(roots, list) or not roots:
+        raise GuardError(
+            f"gossip configuration must contain a non-empty root_node_ips array: {path}"
+        )
+
+    peer_ips: set[str] = set()
+    for index, item in enumerate(roots):
+        peer_ip = item.get("Ip") if isinstance(item, dict) else None
+        if not isinstance(peer_ip, str) or not peer_ip.strip():
+            raise GuardError(
+                f"invalid root_node_ips[{index}].Ip in gossip configuration: {path}"
+            )
+        peer_ips.add(peer_ip.strip())
+    return frozenset(peer_ips)
+
+
 @dataclass(frozen=True)
 class GuardConfig:
     data_dir: Path
@@ -157,6 +187,8 @@ class GuardConfig:
     accept_p50_strict: bool = False
     accept_mean_ms: Optional[float] = None
     switch_only: bool = False
+    gossip_config: Path = DEFAULT_GOSSIP_CONFIG
+    root_peer_ips: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.accept_mean_ms is not None and (
@@ -171,6 +203,9 @@ class GuardConfig:
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
+        gossip_config = Path(
+            os.environ.get("HL_GOSSIP_CONFIG", DEFAULT_GOSSIP_CONFIG)
+        )
         return cls(
             data_dir=Path(os.environ.get("HL_DATA_DIR", NODE_DIR / "data")),
             summary_dir=Path(
@@ -182,6 +217,8 @@ class GuardConfig:
             compose_file=Path(
                 os.environ.get("HL_PEER_GUARD_COMPOSE_FILE", NODE_DIR / "docker-compose.yml")
             ),
+            gossip_config=gossip_config,
+            root_peer_ips=load_root_peer_ips(gossip_config),
             deploy_script=Path(
                 os.environ.get("HL_PEER_GUARD_DEPLOY_SCRIPT", NODE_DIR / "deploy_node.sh")
             ),
@@ -749,6 +786,9 @@ class SummaryJournal:
                 "accept_p50_ms": self.config.accept_p50_ms,
                 "accept_p50_comparison": "<" if self.config.accept_p50_strict else "<=",
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
+                "gossip_config": str(self.config.gossip_config),
+                "root_peer_ips": sorted(self.config.root_peer_ips),
+                "root_peer_mode": "measure_and_keep",
                 "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
                 "warmup_only_after_fresh_deploy": True,
@@ -1066,14 +1106,21 @@ class PeerGuard:
         if self.config.accept_mean_ms is not None:
             accepted = accepted and stats["mean_ms"] < self.config.accept_mean_ms
         if accepted:
-            decision = "accepted"
-            action = "keep_peer"
+            latency_decision = "accepted"
+            latency_action = "keep_peer"
         elif p50_ms > self.config.fresh_deploy_p50_ms and not self.config.switch_only:
-            decision = "rejected"
-            action = "fresh_deploy"
+            latency_decision = "rejected"
+            latency_action = "fresh_deploy"
         else:
-            decision = "rejected"
-            action = "switch_peer"
+            latency_decision = "rejected"
+            latency_action = "switch_peer"
+
+        is_root_peer = context.peer_ip in self.config.root_peer_ips
+        decision = latency_decision
+        if is_root_peer:
+            action = "keep_peer"
+        else:
+            action = latency_action
         record: Dict[str, Any] = {
             "trigger": trigger,
             "decision": decision,
@@ -1093,6 +1140,13 @@ class PeerGuard:
                 "max_sample_gap_seconds": max_gap_seconds(blocks),
             },
             "node_ingress_ms": stats,
+            "peer_policy": {
+                "is_root_peer": is_root_peer,
+                "mode": "measure_and_keep" if is_root_peer else "latency_enforced",
+                "latency_decision": latency_decision,
+                "latency_action": latency_action,
+                "action_overridden": is_root_peer and latency_action != "keep_peer",
+            },
             "thresholds": {
                 "accept_p50_ms": self.config.accept_p50_ms,
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
@@ -1246,12 +1300,19 @@ class PeerGuard:
                 )
             mean = record["node_ingress_ms"]["mean_ms"]
             p50 = record["node_ingress_ms"]["p50_ms"]
+            policy = record.get("peer_policy", {})
+            root_policy_text = ""
+            if policy.get("is_root_peer"):
+                root_policy_text = (
+                    f", root_peer=keep, latency_action={policy['latency_action']}"
+                )
             log(
                 f"recorded {context.peer_ip}: p50={p50:.3f}ms, "
                 f"mean={mean:.3f}ms, "
                 f"decision={record['decision']}, action={record['action']}"
+                f"{root_policy_text}"
             )
-            if record["decision"] == "accepted":
+            if record["action"] == "keep_peer":
                 return 0
 
             if record["action"] == "fresh_deploy":
@@ -1282,9 +1343,16 @@ class PeerGuard:
 
     def status(self) -> int:
         context = self.current_context()
+        current_peer = None if context is None else context.peer_ip
         value = {
-            "current_peer": None if context is None else context.peer_ip,
+            "current_peer": current_peer,
+            "current_peer_is_root": (
+                None if current_peer is None else current_peer in self.config.root_peer_ips
+            ),
             "session_event_id": None if context is None else context.session.event_id,
+            "gossip_config": str(self.config.gossip_config),
+            "root_peer_ips": sorted(self.config.root_peer_ips),
+            "root_peer_mode": "measure_and_keep",
             "warmup_seconds": self.config.warmup_seconds,
             "measurement_seconds": self.config.measurement_seconds,
             "accept_p50_ms": self.config.accept_p50_ms,

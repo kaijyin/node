@@ -28,6 +28,7 @@ from peer_guard import (
     SummaryJournal,
     exact_trailing_window,
     load_blocks_since,
+    load_root_peer_ips,
     max_gap_seconds,
     main,
     parse_peer_event,
@@ -54,6 +55,8 @@ def config(root: Path) -> GuardConfig:
         data_dir=root / "data",
         summary_dir=root / "automatic",
         compose_file=root / "compose.yml",
+        gossip_config=root / "override_gossip_config.json",
+        root_peer_ips=frozenset(),
         deploy_script=root / "deploy_node.sh",
         lock_path=root / "guard.lock",
         minimum_samples=30,
@@ -72,10 +75,35 @@ def config(root: Path) -> GuardConfig:
 
 class GuardConfigurationTest(unittest.TestCase):
     def test_default_window_is_five_minutes_and_can_be_overridden(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(GuardConfig.from_environment().measurement_seconds, 300)
-            with patch.dict(os.environ, {"HL_PEER_GUARD_MEASUREMENT_SECONDS": "120"}):
-                self.assertEqual(GuardConfig.from_environment().measurement_seconds, 120)
+        with tempfile.TemporaryDirectory() as temporary:
+            gossip_config = Path(temporary) / "override_gossip_config.json"
+            gossip_config.write_text(
+                json.dumps({"root_node_ips": [{"Ip": "1.2.3.4"}]}),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ, {"HL_GOSSIP_CONFIG": str(gossip_config)}, clear=True
+            ):
+                settings = GuardConfig.from_environment()
+                self.assertEqual(settings.measurement_seconds, 300)
+                self.assertEqual(settings.root_peer_ips, frozenset({"1.2.3.4"}))
+                with patch.dict(
+                    os.environ, {"HL_PEER_GUARD_MEASUREMENT_SECONDS": "120"}
+                ):
+                    self.assertEqual(
+                        GuardConfig.from_environment().measurement_seconds, 120
+                    )
+
+    def test_root_peer_loader_rejects_missing_or_malformed_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "override_gossip_config.json"
+            with self.assertRaisesRegex(GuardError, "missing"):
+                load_root_peer_ips(path)
+            for payload in ({}, {"root_node_ips": []}, {"root_node_ips": [{}]}):
+                with self.subTest(payload=payload):
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaises(GuardError):
+                        load_root_peer_ips(path)
 
 
 class TimerConfigurationTest(unittest.TestCase):
@@ -693,6 +721,54 @@ class PeerGuardFlowTest(unittest.TestCase):
             )
             self.assertEqual(result["decision"], "rejected")
             self.assertEqual(result["action"], "fresh_deploy")
+
+    def test_root_peer_is_measured_but_never_switched_or_redeployed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(
+                config(root), root_peer_ips=frozenset({"1.1.1.1"})
+            )
+            guard.journal = SummaryJournal(root / "summary", guard.config)
+            current = self.context("1.1.1.1", "root-peer")
+            guard.wait_for_context = Mock(return_value=current)
+            guard.wait_for_measurement = Mock(
+                return_value=[block(0, 31_000), block(60, 31_000)]
+            )
+            guard.wait_for_warmup = Mock(
+                side_effect=AssertionError("unexpected warm-up")
+            )
+            guard.context_is_current = Mock(return_value=True)
+            guard.network = Mock()
+            guard.run_fresh_deploy = Mock(
+                side_effect=AssertionError("unexpected deployment")
+            )
+
+            self.assertEqual(guard.hourly(), 0)
+
+            guard.network.close_peer.assert_not_called()
+            guard.run_fresh_deploy.assert_not_called()
+            record = guard.journal.observations[-1]
+            self.assertEqual(record["decision"], "rejected")
+            self.assertEqual(record["action"], "keep_peer")
+            self.assertEqual(record["node_ingress_ms"]["p50_ms"], 31_000)
+            self.assertEqual(
+                record["peer_policy"],
+                {
+                    "is_root_peer": True,
+                    "mode": "measure_and_keep",
+                    "latency_decision": "rejected",
+                    "latency_action": "fresh_deploy",
+                    "action_overridden": True,
+                },
+            )
+            saved = json.loads(guard.journal.json_path.read_text())
+            self.assertEqual(saved["policy"]["root_peer_ips"], ["1.1.1.1"])
+            self.assertEqual(saved["policy"]["root_peer_mode"], "measure_and_keep")
+            self.assertEqual(saved["accepted_count"], 0)
+            self.assertEqual(saved["rejected_count"], 1)
+            self.assertEqual(saved["peer_switch_count"], 0)
+            self.assertEqual(saved["fresh_deploy_count"], 0)
 
     def test_measurement_uses_latest_complete_minute(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

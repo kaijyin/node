@@ -7,8 +7,16 @@ deliberately separate from the fixed-duration peer-exploration run summaries.
 The command and audit trigger retain the legacy name `hourly`; systemd controls
 the actual check interval.
 
-The decision uses the window P50: at most 165 ms is accepted; above 165 ms and
-at most 30 seconds rotates the live peer and checks its latest five minutes without a
-catch-up delay. Above 30 seconds triggers a full fresh deployment. Only a fresh
-deployment receives five minutes of catch-up before evaluating the latest
-five-minute window.
+Every peer is measured and written to `summary.json`. Peers listed in
+`/home/ec2-user/hl/override_gossip_config.json` under `root_node_ips` are always
+retained: their `decision` records the real latency result and `action` is always
+`keep_peer`.
+`peer_policy.latency_action` preserves the action that the thresholds would otherwise
+have selected. Root peers are never automatically disconnected and never trigger a
+fresh deployment.
+
+For non-root peers, the decision uses the window P50: at most 165 ms is accepted;
+above 165 ms and at most 30 seconds rotates the live peer and checks its latest five
+minutes without a catch-up delay. Above 30 seconds triggers a full fresh deployment.
+Only a fresh deployment receives five minutes of catch-up before evaluating the
+latest five-minute window.
