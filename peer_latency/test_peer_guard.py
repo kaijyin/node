@@ -18,6 +18,7 @@ from peer_guard import (
     FastBlockMatcher,
     GuardConfig,
     GuardError,
+    ConsensusLagExceeded,
     NodeNetwork,
     PeerContext,
     PeerEvent,
@@ -74,7 +75,7 @@ def config(root: Path) -> GuardConfig:
 
 
 class GuardConfigurationTest(unittest.TestCase):
-    def test_default_window_is_five_minutes_and_can_be_overridden(self) -> None:
+    def test_default_window_is_one_minute_and_can_be_overridden(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             gossip_config = Path(temporary) / "override_gossip_config.json"
             gossip_config.write_text(
@@ -85,7 +86,8 @@ class GuardConfigurationTest(unittest.TestCase):
                 os.environ, {"HL_GOSSIP_CONFIG": str(gossip_config)}, clear=True
             ):
                 settings = GuardConfig.from_environment()
-                self.assertEqual(settings.measurement_seconds, 300)
+                self.assertEqual(settings.measurement_seconds, 60)
+                self.assertEqual(settings.max_consensus_lag_seconds, 720)
                 self.assertEqual(settings.root_peer_ips, frozenset({"1.2.3.4"}))
                 with patch.dict(
                     os.environ, {"HL_PEER_GUARD_MEASUREMENT_SECONDS": "120"}
@@ -769,6 +771,99 @@ class PeerGuardFlowTest(unittest.TestCase):
             self.assertEqual(saved["rejected_count"], 1)
             self.assertEqual(saved["peer_switch_count"], 0)
             self.assertEqual(saved["fresh_deploy_count"], 0)
+
+    def test_twelve_minute_consensus_lag_deploys_root_without_fresh_blocks(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "hyperliquid_data"
+            state_dir.mkdir()
+            state_path = state_dir / "visor_abci_state.json"
+            state_path.write_text(json.dumps({
+                "height": 1234,
+                "consensus_time": "2026-09-23T00:00:00.000000000",
+            }), encoding="utf-8")
+            guard = object.__new__(PeerGuard)
+            guard.config = replace(
+                config(root), root_peer_ips=frozenset({"1.1.1.1"})
+            )
+            guard.journal = SummaryJournal(root / "summary", guard.config)
+            guard.network = Mock()
+            guard.network.node_identity.return_value = ("container", 123)
+            guard.network.peer_ip.return_value = "1.1.1.1"
+            guard.wait_for_context = Mock(side_effect=AssertionError("no peer wait expected"))
+            guard.run_fresh_deploy = Mock()
+            fixed_now = parse_utc_ns("2026-09-23T00:12:00.000000000")
+            with patch("peer_guard.time.time_ns", return_value=fixed_now):
+                self.assertEqual(guard.hourly(), 0)
+
+            guard.wait_for_context.assert_not_called()
+            guard.run_fresh_deploy.assert_called_once()
+            record = guard.journal.observations[-1]
+            self.assertEqual(record["action"], "fresh_deploy")
+            self.assertEqual(record["trigger"], "consensus_lag")
+            self.assertEqual(record["consensus_lag"]["lag_seconds"], 720)
+            self.assertTrue(record["peer_policy"]["is_root_peer"])
+            self.assertIn("deployment_completed_at", record)
+
+    def test_lag_is_checked_while_waiting_for_a_continuous_window(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "hyperliquid_data"
+            state_dir.mkdir()
+            (state_dir / "visor_abci_state.json").write_text(json.dumps({
+                "height": 1234,
+                "consensus_time": "2026-09-23T00:00:00.000000000",
+            }), encoding="utf-8")
+            guard = object.__new__(PeerGuard)
+            guard.config = config(root)
+            current = self.context("1.1.1.1", "event")
+            guard.context_is_current = Mock(return_value=True)
+            guard.blocks_since = Mock(return_value=[])
+            fixed_now = parse_utc_ns("2026-09-23T00:12:00.000000000")
+            with patch("peer_guard.time.time_ns", return_value=fixed_now):
+                with self.assertRaises(ConsensusLagExceeded):
+                    guard.wait_for_measurement(current, time.monotonic() + 10)
+            guard.blocks_since.assert_not_called()
+
+    def test_consensus_lag_deploys_without_a_connected_peer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_dir = root / "hyperliquid_data"
+            state_dir.mkdir()
+            (state_dir / "visor_abci_state.json").write_text(json.dumps({
+                "height": 1234,
+                "consensus_time": "2026-09-23T00:00:00.000000000",
+            }), encoding="utf-8")
+            guard = object.__new__(PeerGuard)
+            guard.config = config(root)
+            guard.journal = SummaryJournal(root / "summary", guard.config)
+            guard.network = Mock()
+            guard.network.node_identity.side_effect = GuardError("no node peer")
+            guard.run_fresh_deploy = Mock()
+            fixed_now = parse_utc_ns("2026-09-23T00:12:00.000000000")
+            with patch("peer_guard.time.time_ns", return_value=fixed_now):
+                self.assertEqual(guard.hourly(), 0)
+            self.assertIsNone(guard.journal.observations[-1]["peer_ip"])
+            guard.run_fresh_deploy.assert_called_once()
+
+    def test_recent_successful_fresh_deploy_prevents_bootstrap_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            guard = object.__new__(PeerGuard)
+            guard.config = config(root)
+            guard.journal = SummaryJournal(root / "summary", guard.config)
+            guard.journal.append({
+                "action": "fresh_deploy",
+                "decision": "rejected",
+                "deployment_completed_at": "2026-09-23T00:00:00.000000Z",
+            })
+            guard.wait_for_context = Mock(side_effect=AssertionError("cooldown should skip checks"))
+            guard.run_fresh_deploy = Mock(side_effect=AssertionError("cooldown should skip deploy"))
+            fixed_now = parse_utc_ns("2026-09-23T00:01:00.000000000")
+            with patch("peer_guard.time.time_ns", return_value=fixed_now):
+                self.assertEqual(guard.hourly(), 0)
+            guard.wait_for_context.assert_not_called()
+            guard.run_fresh_deploy.assert_not_called()
 
     def test_measurement_uses_latest_complete_minute(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -3,10 +3,10 @@
 
 The ``record`` command continuously associates peer greetings with the first
 subsequent fast block. Only a fresh node deployment receives five minutes of
-free catch-up. Every normal check uses the latest complete, unfiltered five minutes.
-Configured root peers are always measured and retained; for every other peer, low
-latency is accepted, moderate latency rotates the live peer, and extreme latency
-starts a full fresh deployment before checking again.
+free catch-up. Every normal check uses the latest complete, unfiltered minute.
+Configured root peers are retained for latency decisions. A node whose local
+consensus state is at least twelve minutes behind is freshly deployed regardless
+of the peer, including when block output has stopped.
 """
 
 from __future__ import annotations
@@ -49,6 +49,12 @@ DEPLOY_LOCK_PATH = Path("/tmp/hyperliquid-node-deploy.lock")
 
 class GuardError(RuntimeError):
     """A condition that prevents a safe peer decision."""
+
+
+class ConsensusLagExceeded(GuardError):
+    def __init__(self, snapshot: Dict[str, Any]) -> None:
+        self.snapshot = snapshot
+        super().__init__(f"local consensus lag reached {snapshot['lag_seconds']:.1f}s")
 
 
 def log(message: str) -> None:
@@ -189,6 +195,9 @@ class GuardConfig:
     switch_only: bool = False
     gossip_config: Path = DEFAULT_GOSSIP_CONFIG
     root_peer_ips: frozenset[str] = frozenset()
+    consensus_state_path: Optional[Path] = None
+    max_consensus_lag_seconds: float = 720.0
+    fresh_deploy_cooldown_seconds: float = 900.0
 
     def __post_init__(self) -> None:
         if self.accept_mean_ms is not None and (
@@ -200,6 +209,16 @@ class GuardConfig:
                 "fresh-deploy latency threshold must be greater than the "
                 "accepted-peer threshold"
             )
+        if (
+            not math.isfinite(self.max_consensus_lag_seconds)
+            or self.max_consensus_lag_seconds <= 0
+        ):
+            raise GuardError("consensus lag threshold must be positive and finite")
+        if (
+            not math.isfinite(self.fresh_deploy_cooldown_seconds)
+            or self.fresh_deploy_cooldown_seconds <= 0
+        ):
+            raise GuardError("fresh-deploy cooldown must be positive and finite")
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
@@ -230,7 +249,7 @@ class GuardConfig:
             minimum_samples=env_int("HL_PEER_GUARD_MINIMUM_SAMPLES", 30),
             warmup_seconds=env_float("HL_PEER_GUARD_WARMUP_SECONDS", 300.0),
             measurement_seconds=env_float(
-                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 300.0
+                "HL_PEER_GUARD_MEASUREMENT_SECONDS", 60.0
             ),
             accept_p50_ms=env_float("HL_PEER_GUARD_ACCEPT_P50_MS", 165.0),
             fresh_deploy_p50_ms=env_float(
@@ -250,6 +269,18 @@ class GuardConfig:
                 "HL_PEER_GUARD_CHECK_TIMEOUT_SECONDS", 21600.0
             ),
             poll_seconds=env_float("HL_PEER_GUARD_POLL_SECONDS", 2.0),
+            consensus_state_path=Path(
+                os.environ.get(
+                    "HL_PEER_GUARD_CONSENSUS_STATE_PATH",
+                    NODE_DIR / "hyperliquid_data" / "visor_abci_state.json",
+                )
+            ),
+            max_consensus_lag_seconds=env_float(
+                "HL_PEER_GUARD_MAX_CONSENSUS_LAG_SECONDS", 720.0
+            ),
+            fresh_deploy_cooldown_seconds=env_float(
+                "HL_PEER_GUARD_FRESH_DEPLOY_COOLDOWN_SECONDS", 900.0
+            ),
         )
 
 
@@ -786,6 +817,13 @@ class SummaryJournal:
                 "accept_p50_ms": self.config.accept_p50_ms,
                 "accept_p50_comparison": "<" if self.config.accept_p50_strict else "<=",
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
+                "max_consensus_lag_seconds": self.config.max_consensus_lag_seconds,
+                "consensus_state_path": str(
+                    self.config.consensus_state_path
+                    or self.config.data_dir.parent / "hyperliquid_data" / "visor_abci_state.json"
+                ),
+                "fresh_deploy_cooldown_seconds": self.config.fresh_deploy_cooldown_seconds,
+                "consensus_lag_applies_to_root_peers": True,
                 "gossip_config": str(self.config.gossip_config),
                 "root_peer_ips": sorted(self.config.root_peer_ips),
                 "root_peer_mode": "measure_and_keep",
@@ -943,6 +981,81 @@ class PeerGuard:
         self.journal = SummaryJournal(config.summary_dir, config)
         self.network = NodeNetwork(config.compose_file)
 
+    def consensus_lag(self) -> Optional[Dict[str, Any]]:
+        path = self.config.consensus_state_path or (
+            self.config.data_dir.parent / "hyperliquid_data" / "visor_abci_state.json"
+        )
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # Expected while a fresh node has not yet received its first state.
+            return None
+        except (OSError, json.JSONDecodeError) as exc:
+            raise GuardError(f"cannot read local consensus state {path}: {exc}") from exc
+        if not isinstance(state, dict) or not isinstance(state.get("consensus_time"), str):
+            raise GuardError(f"local consensus state has no consensus_time: {path}")
+        try:
+            height = int(state["height"])
+            consensus_ns = parse_utc_ns(state["consensus_time"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GuardError(f"invalid local consensus state {path}: {exc}") from exc
+        now_ns = time.time_ns()
+        return {
+            "height": height,
+            "consensus_time": state["consensus_time"],
+            "observed_at": utc_iso(now_ns),
+            "lag_seconds": max(0.0, (now_ns - consensus_ns) / NS_PER_SECOND),
+            "source": str(path),
+        }
+
+    def raise_if_consensus_lagged(self) -> None:
+        if not getattr(self, "_enforce_consensus_lag", True) or self.config.switch_only:
+            return
+        snapshot = self.consensus_lag()
+        if snapshot and snapshot["lag_seconds"] >= self.config.max_consensus_lag_seconds:
+            raise ConsensusLagExceeded(snapshot)
+
+    def fresh_deploy_cooldown_remaining(self) -> float:
+        observations = getattr(getattr(self, "journal", None), "observations", [])
+        for record in reversed(observations):
+            completed_at = record.get("deployment_completed_at")
+            if not isinstance(completed_at, str):
+                continue
+            elapsed = (time.time_ns() - parse_utc_ns(completed_at)) / NS_PER_SECOND
+            return max(0.0, self.config.fresh_deploy_cooldown_seconds - elapsed)
+        return 0.0
+
+    def mark_fresh_deploy_completed(self) -> None:
+        journal = getattr(self, "journal", None)
+        record = None if journal is None else journal.latest_observation()
+        if record is not None and record.get("action") == "fresh_deploy":
+            record["deployment_completed_at"] = utc_iso()
+            journal.write()
+
+    def record_consensus_lag_deploy(self, snapshot: Dict[str, Any]) -> None:
+        peer_ip = None
+        try:
+            _, node_pid = self.network.node_identity()
+            peer_ip = self.network.peer_ip(node_pid)
+        except GuardError:
+            pass
+        self.journal.append({
+            "trigger": "consensus_lag",
+            "decision": "rejected",
+            "action": "fresh_deploy",
+            "peer_ip": peer_ip,
+            "evaluated_at": snapshot["observed_at"],
+            "consensus_lag": snapshot,
+            "peer_policy": {
+                "is_root_peer": peer_ip in self.config.root_peer_ips,
+                "mode": "consensus_lag_enforced",
+                "action_overridden": False,
+            },
+            "thresholds": {
+                "max_consensus_lag_seconds": self.config.max_consensus_lag_seconds,
+            },
+        })
+
     def current_context(self) -> Optional[PeerContext]:
         container_id, node_pid = self.network.node_identity()
         peer_ip = self.network.peer_ip(node_pid)
@@ -962,6 +1075,7 @@ class PeerGuard:
     ) -> PeerContext:
         peer_deadline = min(deadline, time.monotonic() + self.config.peer_wait_seconds)
         while time.monotonic() < peer_deadline:
+            self.raise_if_consensus_lagged()
             context = self.current_context()
             if (
                 context is not None
@@ -1032,6 +1146,7 @@ class PeerGuard:
             # Subsequent automatic P50 checks have no such settling delay.
             lower_ns += round(settle_seconds * NS_PER_SECOND)
         while time.monotonic() < measurement_deadline:
+            self.raise_if_consensus_lagged()
             if not self.context_is_current(context):
                 return None
             blocks = self.blocks_since(context, lower_ns)
@@ -1165,7 +1280,7 @@ class PeerGuard:
             record["selection"] = {"excluded_peer_ip": excluded_peer_ip}
         return self.journal.append(record)
 
-    def run_fresh_deploy(self, deadline: float) -> None:
+    def run_fresh_deploy(self, deadline: float, reason: Optional[str] = None) -> None:
         script = self.config.deploy_script
         if not script.is_file() or not os.access(script, os.X_OK):
             raise GuardError(f"fresh deployment script is not executable: {script}")
@@ -1185,7 +1300,7 @@ class PeerGuard:
             }
         )
         log(
-            f"node_ingress P50 exceeded {self.config.fresh_deploy_p50_ms:g}ms; "
+            f"{reason or f'node_ingress P50 exceeded {self.config.fresh_deploy_p50_ms:g}ms'}; "
             f"starting full fresh deployment via {script}"
         )
         try:
@@ -1231,11 +1346,13 @@ class PeerGuard:
         finally:
             os.close(descriptor)
 
-    def hourly(
+    def _hourly_check(
         self, initial: bool = False, force_switch: bool = False,
         require_different_ip: bool = False,
+        overall_deadline: Optional[float] = None,
     ) -> int:
-        overall_deadline = time.monotonic() + self.config.check_timeout_seconds
+        if overall_deadline is None:
+            overall_deadline = time.monotonic() + self.config.check_timeout_seconds
         minimum_connected_ns, starting_ip = self.switch_peer() if force_switch else (0, None)
         if require_different_ip and starting_ip is None:
             raise GuardError("no starting peer IP is available for --different-ip")
@@ -1255,6 +1372,7 @@ class PeerGuard:
             )
 
         while time.monotonic() < overall_deadline:
+            self.raise_if_consensus_lagged()
             context = self.wait_for_context(overall_deadline, minimum_connected_ns)
             minimum_connected_ns = 0
             if context.peer_ip == excluded_peer_ip:
@@ -1292,6 +1410,8 @@ class PeerGuard:
                 warmup_required = False
                 continue
 
+            self.raise_if_consensus_lagged()
+
             if excluded_peer_ip is None:
                 record = self.observation(trigger, context, blocks)
             else:
@@ -1318,6 +1438,8 @@ class PeerGuard:
             if record["action"] == "fresh_deploy":
                 deployment_started_ns = time.time_ns()
                 self.run_fresh_deploy(overall_deadline)
+                self.mark_fresh_deploy_completed()
+                self._enforce_consensus_lag = False
                 minimum_connected_ns = deployment_started_ns - NS_PER_SECOND
                 warmup_required = True
                 trigger = "fresh_redeploy"
@@ -1341,6 +1463,36 @@ class PeerGuard:
 
         raise GuardError("no acceptable peer was found before the peer-check timeout")
 
+    def hourly(
+        self, initial: bool = False, force_switch: bool = False,
+        require_different_ip: bool = False,
+    ) -> int:
+        overall_deadline = time.monotonic() + self.config.check_timeout_seconds
+        self._enforce_consensus_lag = not initial
+        if not initial and not force_switch:
+            remaining = self.fresh_deploy_cooldown_remaining()
+            if remaining > 0:
+                log(f"fresh deployment completed recently; allowing {remaining:.0f}s more catch-up")
+                return 0
+        try:
+            return self._hourly_check(
+                initial=initial, force_switch=force_switch,
+                require_different_ip=require_different_ip,
+                overall_deadline=overall_deadline,
+            )
+        except ConsensusLagExceeded as exc:
+            snapshot = exc.snapshot
+            self.record_consensus_lag_deploy(snapshot)
+            self.run_fresh_deploy(
+                overall_deadline,
+                reason=(
+                    f"local consensus lag {snapshot['lag_seconds']:.1f}s reached "
+                    f"{self.config.max_consensus_lag_seconds:g}s"
+                ),
+            )
+            self.mark_fresh_deploy_completed()
+            return 0
+
     def status(self) -> int:
         context = self.current_context()
         current_peer = None if context is None else context.peer_ip
@@ -1357,6 +1509,7 @@ class PeerGuard:
             "measurement_seconds": self.config.measurement_seconds,
             "accept_p50_ms": self.config.accept_p50_ms,
             "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
+            "max_consensus_lag_seconds": self.config.max_consensus_lag_seconds,
             "deploy_script": str(self.config.deploy_script),
             "automatic_observations": len(self.journal.observations),
             "summary_json": str(self.journal.json_path),
