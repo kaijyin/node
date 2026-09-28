@@ -103,7 +103,7 @@ bash /home/ec2-user/hl/node/install_no_swap.sh
 持久化 drop-in，覆盖同一容器的重启。以后重建的容器从 Compose 指定的父级继承
 限制。无需为了应用此策略重启 node 或 orderbook。
 
-Hunter 的 alpha1、alpha2、`hunter-strategy@.service` 和
+Hunter 的 alpha1、alpha2 和
 `hunter-market-data@.service` 部署模板同样设置 `MemorySwapMax=0`。现有采集器
 实例和未来新 session 都应使用此限制。
 
