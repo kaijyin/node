@@ -4,6 +4,7 @@ set -Eeuo pipefail
 readonly WORKSPACE_DIR="/home/ec2-user/hl"
 readonly GOSSIP_CONFIG_PATH="${WORKSPACE_DIR}/override_gossip_config.json"
 readonly COMPOSE_FILE="${WORKSPACE_DIR}/node/docker-compose.yml"
+readonly NO_SWAP_SETUP="${WORKSPACE_DIR}/node/install_no_swap.sh"
 readonly NODE_STATE_DIR="${WORKSPACE_DIR}/node/hyperliquid_data"
 readonly PEER_GUARD_PATH="${WORKSPACE_DIR}/node/peer_latency/peer_guard.py"
 readonly PEER_GUARD_SYSTEMD_DIR="${WORKSPACE_DIR}/node/peer_latency/systemd"
@@ -170,6 +171,10 @@ if ! docker info >/dev/null 2>&1; then
         exit 1
     fi
 fi
+
+# Apply before creating containers or preserving the existing running node.
+# This installs the no-swap parent slice and updates legacy scopes in place.
+bash "$NO_SWAP_SETUP"
 
 node_container=$("${docker_command[@]}" compose -f "$COMPOSE_FILE" ps -q node)
 node_running=0

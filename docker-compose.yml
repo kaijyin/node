@@ -16,6 +16,8 @@ services:
       - /bin/bash
       - /home/hluser/node_entrypoint.sh
     restart: unless-stopped
+    # Installed by install_no_swap.sh; inherited by every recreated container.
+    cgroup_parent: hyperliquid-noswap.slice
     command:
       - --replica-cmds-style
       - actions-and-responses
@@ -148,6 +150,7 @@ services:
       dockerfile: Dockerfile.runtime
     init: true
     restart: unless-stopped
+    cgroup_parent: hyperliquid-noswap.slice
     depends_on:
       node:
         condition: service_started

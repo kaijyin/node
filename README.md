@@ -88,6 +88,31 @@ visor 二进制程序负责启动和管理子节点进程。
 
 ## 读取 L1 数据
 
+### 服务禁用 swap
+
+node 和 orderbook 在 Compose 中使用 `hyperliquid-noswap.slice`，该父级通过
+`MemorySwapMax=0` 禁止子容器新增 swap。`deploy_node.sh` 会自动安装并启用
+[`systemd/hyperliquid-noswap.slice`](systemd/hyperliquid-noswap.slice)。直接使用
+Compose 部署前，先运行一次：
+
+```bash
+bash /home/ec2-user/hl/node/install_no_swap.sh
+```
+
+安装脚本也会在线保护旧容器，并为其现有 Docker scope 写入 `/etc/systemd/system`
+持久化 drop-in，覆盖同一容器的重启。以后重建的容器从 Compose 指定的父级继承
+限制。无需为了应用此策略重启 node 或 orderbook。
+
+Hunter 的 alpha1、alpha2、`hunter-strategy@.service` 和
+`hunter-market-data@.service` 部署模板同样设置 `MemorySwapMax=0`。现有采集器
+实例和未来新 session 都应使用此限制。
+
+检查实际进程所属 cgroup 的 `memory.swap.max`，以及所有父级的同名文件；任一层
+为 `0` 即禁止新增 swap。既有 swap 页面不会立即全部回读，`memory.swap.current`
+暂时大于零不表示设置失效。此配置不锁定内存，也不替代物理内存容量规划。
+
+### 数据输出
+
 节点会将数据写入 `~/hl/data`。在默认配置下，网络每天会产生约 100 GB 日志，因此建议归档或删除旧文件。
 
 ### Live ABCI peer 记录

@@ -1,0 +1,8 @@
+[Unit]
+Description=Hyperliquid node and orderbook without swap
+
+[Slice]
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target
