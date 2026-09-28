@@ -12,6 +12,8 @@ BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENT
 REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
 ABCI_RETENTION_MINUTES="${NODE_ABCI_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-120}}"
 STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-120}"
+MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
+MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
 
 validate_retention() {
     local variable_name=$1
@@ -30,6 +32,7 @@ validate_retention NODE_BOOK_DIFF_RETENTION_MINUTES "$BOOK_DIFF_RETENTION_MINUTE
 validate_retention NODE_REPLICA_RETENTION_MINUTES "$REPLICA_RETENTION_MINUTES"
 validate_retention NODE_ABCI_RETENTION_MINUTES "$ABCI_RETENTION_MINUTES"
 validate_retention NODE_STREAMING_RETENTION_MINUTES "$STREAMING_RETENTION_MINUTES"
+validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
 
 log() {
     printf '%s: %s\n' "$(date --iso-8601=seconds)" "$*"
@@ -147,6 +150,15 @@ fi
 # and start directories immediately before opening output files; pruning an
 # apparently empty live directory can race that open. Empty directories are
 # harmless and are removed naturally when the entire data root is replaced.
+
+if [ -d "$MARKET_DATA_PATH" ]; then
+    log "Market archive cleanup: retaining ${MARKET_DATA_RETENTION_DAYS} days plus checkpoint dependencies"
+    if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
+        --root "$MARKET_DATA_PATH" --days "$MARKET_DATA_RETENTION_DAYS" --apply; then
+        log "Market archive cleanup failed"
+        failed_files=$((failed_files + 1))
+    fi
+fi
 
 log "Cleanup run completed: ${deleted_source_files} expired live files deleted, ${deleted_source_bytes} source bytes deleted, ${failed_files} failures"
 
