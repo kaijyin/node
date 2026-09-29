@@ -138,15 +138,21 @@ session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使
 
 正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每 15 分钟执行同一
 检查。只有实际清空 ABCI/EVM 状态的 fresh deploy 才先自由追块 5 分钟；普通部署、
-定时检查和换 peer 都直接使用当前 session 最近完整、连续、无过滤的 1 分钟
-`node_ingress`。所有 peer 都会采集并记录分布；`override_gossip_config.json` 中的
+定时检查和换 peer 都直接从 `data/node_fast_block_times/YYYYMMDD` 尾部读取当前
+session 最近完整、连续、无过滤的 1 分钟 `node_ingress`，不回读整个 session。
+每条 summary 同时保存 `recent_window`（最近 1 分钟，用于切换判断）和
+`check_interval`（上次检查到本次检查的所有原始 block，通常为 15 分钟）。
+两组都包含 `node_ingress_ms` 和 `apply_time_ms` 的样本数、均值、标准差、
+P50/P90/P95/P99、最小值和最大值；`apply_time_ms = apply_duration * 1000`。
+周期统计跨 peer/session 保留追块、间断和尖峰；边界持久化，延迟检查按实际间隔
+汇总，不截掉超过 15 分钟的部分。所有 peer 都会采集并记录分布；`override_gossip_config.json` 中的
 root peer 的异常延迟只记录、不切换；无论 peer 是否为 root，本地 consensus state
 落后至少 12 分钟都会触发 fresh deploy，即使区块流已经停更。对非 root peer，
 P50 不高于 165ms 就接受；高于 165ms、但不超过 30 秒时精确关闭当前 outbound
 TCP/4001，并对 node 自动选出的新 peer 直接检查 1 分钟。P50 高于 30 秒则执行强制
 fresh deploy，完成后先预热 5 分钟，再评估最近 1 分钟窗口。巡检结果在
 `peer_latency/analysis/summaries/automatic_peer_guard/summary.json`（仅输出 JSON），详见
-[`peer_latency/README.md`](peer_latency/README.md#正常节点自动-peer-管理)。重连只
+[`自动巡检 summary 说明`](peer_latency/analysis/summaries/automatic_peer_guard/README.md)。重连只
 关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。
 
 有关示例及所有可写入数据类型的更多信息，请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data)。

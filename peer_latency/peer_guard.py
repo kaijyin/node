@@ -3,7 +3,9 @@
 
 The ``record`` command continuously associates peer greetings with the first
 subsequent fast block. Only a fresh node deployment receives five minutes of
-free catch-up. Every normal check uses the latest complete, unfiltered minute.
+free catch-up. Every normal check reads the latest complete, unfiltered minute
+directly from node_fast_block_times. Each observation also records all blocks
+since the previous check, normally fifteen minutes, including apply latency.
 Configured root peers are retained for latency decisions. A node whose local
 consensus state is at least twelve minutes behind is freshly deployed regardless
 of the peer, including when block output has stopped.
@@ -33,6 +35,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tupl
 
 NS_PER_SECOND = 1_000_000_000
 NS_PER_MILLISECOND = 1_000_000
+DEFAULT_CHECK_INTERVAL_SECONDS = 900
 DATE_FILE_RE = re.compile(r"^\d{8}$")
 IPV4_ENDPOINT_RE = re.compile(r"^(?P<host>\d{1,3}(?:\.\d{1,3}){3}):(?P<port>\d+)$")
 PEER_GREETING_RE = re.compile(
@@ -320,18 +323,29 @@ class FastBlock:
     begin_block_wall_time: str
     begin_ns: int
     ingress_ns: int
+    apply_ns: Optional[int] = None
 
     @classmethod
     def from_record(cls, record: Dict[str, Any]) -> "FastBlock":
         block_time = str(record["block_time"])
         begin_time = str(record["begin_block_wall_time"])
         begin_ns = parse_utc_ns(begin_time)
+        # Older records can lack apply_duration. Keep their ingress sample and
+        # report missing apply samples instead of inventing zero latency.
+        apply_ns = None
+        try:
+            apply_seconds = float(record["apply_duration"])
+            if math.isfinite(apply_seconds) and apply_seconds >= 0:
+                apply_ns = round(apply_seconds * NS_PER_SECOND)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            pass
         return cls(
             height=int(record["height"]),
             block_time=block_time,
             begin_block_wall_time=begin_time,
             begin_ns=begin_ns,
             ingress_ns=begin_ns - parse_utc_ns(block_time),
+            apply_ns=apply_ns,
         )
 
 
@@ -699,15 +713,22 @@ def linear_quantile(sorted_values: Sequence[float], probability: float) -> float
     return sorted_values[lower] + (sorted_values[upper] - sorted_values[lower]) * fraction
 
 
-def summarize(blocks: Sequence[FastBlock], thresholds_ms: Sequence[float]) -> Dict[str, Any]:
-    values = sorted(block.ingress_ns / NS_PER_MILLISECOND for block in blocks)
+def summarize_values(values_ms: Iterable[float], thresholds_ms: Sequence[float] = ()) -> Dict[str, Any]:
+    values = sorted(values_ms)
     if not values:
-        raise GuardError("latency window contains no samples")
+        return {
+            "count": 0,
+            **{key: None for key in (
+                "mean_ms", "stdev_ms", "p50_ms", "p90_ms", "p95_ms", "p99_ms",
+                "min_ms", "max_ms",
+            )},
+        }
     result: Dict[str, Any] = {
         "count": len(values),
         "mean_ms": math.fsum(values) / len(values),
         "stdev_ms": statistics.pstdev(values),
         "p50_ms": linear_quantile(values, 0.50),
+        "p90_ms": linear_quantile(values, 0.90),
         "p95_ms": linear_quantile(values, 0.95),
         "p99_ms": linear_quantile(values, 0.99),
         "min_ms": values[0],
@@ -719,6 +740,62 @@ def summarize(blocks: Sequence[FastBlock], thresholds_ms: Sequence[float]) -> Di
         result[f"{label}_count"] = count
         result[f"{label}_percent"] = 100.0 * count / len(values)
     return result
+
+
+def summarize(blocks: Sequence[FastBlock], thresholds_ms: Sequence[float]) -> Dict[str, Any]:
+    if not blocks:
+        raise GuardError("latency window contains no samples")
+    return summarize_values(
+        (block.ingress_ns / NS_PER_MILLISECOND for block in blocks), thresholds_ms
+    )
+
+
+def summarize_window(
+    blocks: Sequence[FastBlock], start_ns: int, end_ns: int, *, start_inclusive: bool
+) -> Dict[str, Any]:
+    heights = sorted({block.height for block in blocks})
+    apply_stats = summarize_values(
+        block.apply_ns / NS_PER_MILLISECOND for block in blocks
+        if block.apply_ns is not None
+    )
+    apply_stats["missing_count"] = len(blocks) - apply_stats["count"]
+    return {
+        "window": {
+            "started_at": utc_iso(start_ns),
+            "finished_at": utc_iso(end_ns),
+            "start_ns": start_ns,
+            "end_ns": end_ns,
+            "duration_seconds": (end_ns - start_ns) / NS_PER_SECOND,
+            "start_inclusive": start_inclusive,
+            "end_inclusive": True,
+        },
+        "measurement": {
+            "started_at": blocks[0].begin_block_wall_time if blocks else None,
+            "finished_at": blocks[-1].begin_block_wall_time if blocks else None,
+            "duration_seconds": (
+                (blocks[-1].begin_ns - blocks[0].begin_ns) / NS_PER_SECOND
+                if blocks else 0.0
+            ),
+            "first_height": blocks[0].height if blocks else None,
+            "last_height": blocks[-1].height if blocks else None,
+            "max_sample_gap_seconds": max_gap_seconds(blocks),
+            "unique_heights": len(heights),
+            "duplicate_height_count": len(blocks) - len(heights),
+            "missing_height_count": sum(
+                current - previous - 1 for previous, current in zip(heights, heights[1:])
+            ),
+            "leading_gap_seconds": (
+                (blocks[0].begin_ns - start_ns) / NS_PER_SECOND if blocks else None
+            ),
+            "trailing_gap_seconds": (
+                (end_ns - blocks[-1].begin_ns) / NS_PER_SECOND if blocks else None
+            ),
+        },
+        "node_ingress_ms": summarize_values(
+            block.ingress_ns / NS_PER_MILLISECOND for block in blocks
+        ),
+        "apply_time_ms": apply_stats,
+    }
 
 
 def max_gap_seconds(blocks: Sequence[FastBlock]) -> float:
@@ -798,22 +875,50 @@ class SummaryJournal:
     def latest_observation(self) -> Optional[Dict[str, Any]]:
         return self.observations[-1] if self.observations else None
 
+    def previous_check_boundary(self) -> Optional[Tuple[int, str, Optional[int]]]:
+        for record in reversed(self.observations):
+            interval = record.get("check_interval", {})
+            end_ns = interval.get("data_cutoff_ns", interval.get("window", {}).get("end_ns"))
+            if isinstance(end_ns, int):
+                return end_ns, "previous_check", record.get("sequence")
+            # Upgrade in place without losing the interval after the last old
+            # observation. Use the raw block boundary, not JSON write time.
+            finished_at = record.get("measurement", {}).get("finished_at")
+            if isinstance(finished_at, str):
+                try:
+                    return parse_utc_ns(finished_at), "legacy_measurement", record.get("sequence")
+                except ValueError:
+                    continue
+        return None
+
     def write(self) -> None:
         accepted = sum(item.get("decision") == "accepted" for item in self.observations)
         rejected = sum(item.get("decision") == "rejected" for item in self.observations)
         peer_switches = sum(item.get("action") == "switch_peer" for item in self.observations)
         fresh_deploys = sum(item.get("action") == "fresh_deploy" for item in self.observations)
         summary = {
-            "schema_version": 5,
+            "schema_version": 6,
             "updated_at": utc_iso(),
             "metric": {
                 "name": "node_ingress",
                 "definition": "begin_block_wall_time - block_time",
                 "units": "milliseconds",
             },
+            "additional_metrics": {
+                "apply_time_ms": {
+                    "definition": "node_fast_block_times.apply_duration * 1000",
+                    "units": "milliseconds",
+                    "missing_samples": "excluded from apply distribution; counted in missing_count",
+                },
+            },
             "policy": {
                 "warmup_seconds": self.config.warmup_seconds,
                 "measurement_seconds": self.config.measurement_seconds,
+                "measurement_source": str(self.config.data_dir / "node_fast_block_times"),
+                "decision_window": "recent_window",
+                "check_interval_seconds": DEFAULT_CHECK_INTERVAL_SECONDS,
+                "check_interval_scope": "all raw blocks since previous recorded check",
+                "window_clock": "begin_block_wall_time; latest complete block is the inclusive end",
                 "accept_p50_ms": self.config.accept_p50_ms,
                 "accept_p50_comparison": "<" if self.config.accept_p50_strict else "<=",
                 "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
@@ -1039,6 +1144,12 @@ class PeerGuard:
             peer_ip = self.network.peer_ip(node_pid)
         except GuardError:
             pass
+        end_ns = parse_utc_ns(snapshot["observed_at"])
+        recent_blocks = load_blocks_since(
+            self.config.data_dir / "node_fast_block_times",
+            end_ns - round(self.config.measurement_seconds * NS_PER_SECOND),
+            end_ns,
+        )
         self.journal.append({
             "trigger": "consensus_lag",
             "decision": "rejected",
@@ -1046,6 +1157,7 @@ class PeerGuard:
             "peer_ip": peer_ip,
             "evaluated_at": snapshot["observed_at"],
             "consensus_lag": snapshot,
+            **self.distribution_windows(recent_blocks, end_ns=end_ns),
             "peer_policy": {
                 "is_root_peer": peer_ip in self.config.root_peer_ips,
                 "mode": "consensus_lag_enforced",
@@ -1090,10 +1202,17 @@ class PeerGuard:
         return current is not None and current.session.event_id == expected.session.event_id
 
     def blocks_since(self, context: PeerContext, lower_ns: int) -> List[FastBlock]:
-        lower = max(context.session.first_begin_ns, lower_ns)
+        now_ns = time.time_ns()
+        # A long-lived peer can have days of history. Read just enough tail to
+        # establish the latest full minute and verify its left boundary.
+        lookback_ns = round((
+            self.config.measurement_seconds + self.config.sample_freshness_seconds
+            + self.config.max_sample_gap_seconds
+        ) * NS_PER_SECOND)
+        lower = max(context.session.first_begin_ns, lower_ns, now_ns - lookback_ns)
         return [
             block
-            for block in load_blocks_since(self.fast_block_dir, lower)
+            for block in load_blocks_since(self.fast_block_dir, lower, now_ns)
             if block.height >= context.session.first_height
             and block.begin_ns >= context.session.first_begin_ns
         ]
@@ -1153,6 +1272,13 @@ class PeerGuard:
             window = exact_trailing_window(blocks, self.config.measurement_seconds)
             candidates = blocks if window is None else window
             gap = max_gap_seconds(candidates)
+            if window is not None:
+                cutoff_ns = window[-1].begin_ns - round(
+                    self.config.measurement_seconds * NS_PER_SECOND
+                )
+                # The preceding sample proves coverage but is outside the
+                # requested minute unless it lies exactly on the boundary.
+                window = [block for block in window if block.begin_ns >= cutoff_ns]
             duration = 0.0
             if blocks:
                 duration = (blocks[-1].begin_ns - blocks[0].begin_ns) / NS_PER_SECOND
@@ -1184,6 +1310,40 @@ class PeerGuard:
             f"{context.peer_ip} did not produce a continuous "
             f"{self.config.measurement_seconds:g}s measurement window"
         )
+
+    def distribution_windows(
+        self, blocks: Sequence[FastBlock], *, end_ns: Optional[int] = None
+    ) -> Dict[str, Any]:
+        if end_ns is None:
+            end_ns = blocks[-1].begin_ns
+        recent_start_ns = end_ns - round(self.config.measurement_seconds * NS_PER_SECOND)
+        recent = summarize_window(blocks, recent_start_ns, end_ns, start_inclusive=True)
+        previous = self.journal.previous_check_boundary()
+        if previous is None:
+            start_ns = end_ns - DEFAULT_CHECK_INTERVAL_SECONDS * NS_PER_SECOND
+            boundary_source, previous_sequence = "bootstrap_15m", None
+        else:
+            start_ns, boundary_source, previous_sequence = previous
+            if start_ns > end_ns:
+                raise GuardError("latest block precedes the previous check boundary")
+        # Never constrain this interval to the current session or remove spikes,
+        # catch-up blocks, or blocks around gaps. Every raw record is counted.
+        interval_blocks = load_blocks_since(
+            self.config.data_dir / "node_fast_block_times", start_ns + 1, end_ns
+        )
+        interval = summarize_window(
+            interval_blocks, start_ns, end_ns, start_inclusive=False
+        )
+        interval.update(
+            boundary_source=boundary_source,
+            previous_sequence=previous_sequence,
+            scope="all_peer_sessions",
+            # A consensus-lag check can end at wall-clock now with no recent
+            # blocks. Do not advance past a record that is still being applied
+            # and will only be appended after this snapshot.
+            data_cutoff_ns=interval_blocks[-1].begin_ns if interval_blocks else start_ns,
+        )
+        return {"recent_window": recent, "check_interval": interval}
 
     def observation(
         self,
@@ -1236,6 +1396,8 @@ class PeerGuard:
             action = "keep_peer"
         else:
             action = latency_action
+        windows = self.distribution_windows(blocks)
+        windows["recent_window"]["node_ingress_ms"] = stats
         record: Dict[str, Any] = {
             "trigger": trigger,
             "decision": decision,
@@ -1245,16 +1407,10 @@ class PeerGuard:
             "connected_at": context.session.connected_at,
             "container_id": context.container_id,
             "evaluated_at": utc_iso(),
-            "measurement": {
-                "started_at": blocks[0].begin_block_wall_time,
-                "finished_at": blocks[-1].begin_block_wall_time,
-                "duration_seconds": (blocks[-1].begin_ns - blocks[0].begin_ns)
-                / NS_PER_SECOND,
-                "first_height": blocks[0].height,
-                "last_height": blocks[-1].height,
-                "max_sample_gap_seconds": max_gap_seconds(blocks),
-            },
+            "measurement": windows["recent_window"]["measurement"],
             "node_ingress_ms": stats,
+            "apply_time_ms": windows["recent_window"]["apply_time_ms"],
+            **windows,
             "peer_policy": {
                 "is_root_peer": is_root_peer,
                 "mode": "measure_and_keep" if is_root_peer else "latency_enforced",
@@ -1432,6 +1588,16 @@ class PeerGuard:
                 f"decision={record['decision']}, action={record['action']}"
                 f"{root_policy_text}"
             )
+            interval = record.get("check_interval")
+            if interval:
+                log(
+                    f"since previous check: {interval['window']['duration_seconds']:.3f}s, "
+                    f"blocks={interval['node_ingress_ms']['count']}, "
+                    f"ingress_p50={interval['node_ingress_ms']['p50_ms']}ms, "
+                    f"ingress_p99={interval['node_ingress_ms']['p99_ms']}ms, "
+                    f"apply_p50={interval['apply_time_ms']['p50_ms']}ms, "
+                    f"apply_p99={interval['apply_time_ms']['p99_ms']}ms"
+                )
             if record["action"] == "keep_peer":
                 return 0
 
@@ -1507,6 +1673,8 @@ class PeerGuard:
             "root_peer_mode": "measure_and_keep",
             "warmup_seconds": self.config.warmup_seconds,
             "measurement_seconds": self.config.measurement_seconds,
+            "measurement_source": str(self.fast_block_dir),
+            "check_interval_seconds": DEFAULT_CHECK_INTERVAL_SECONDS,
             "accept_p50_ms": self.config.accept_p50_ms,
             "fresh_deploy_p50_ms": self.config.fresh_deploy_p50_ms,
             "max_consensus_lag_seconds": self.config.max_consensus_lag_seconds,

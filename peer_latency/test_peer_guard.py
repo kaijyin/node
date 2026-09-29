@@ -36,12 +36,19 @@ from peer_guard import (
     parse_utc_ns,
     reverse_lines,
     summarize,
+    summarize_window,
+    utc_date_key,
 )
+
+
+def timestamp(timestamp_ns: int) -> str:
+    whole, fraction = divmod(timestamp_ns, 1_000_000_000)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(whole)) + f".{fraction:09d}"
 
 
 def block(second: int, ingress_ms: float, height: int = 1) -> FastBlock:
     begin_ns = parse_utc_ns("2026-09-03T00:01:00.000000000") + second * 1_000_000_000
-    begin = f"synthetic-{second}"
+    begin = timestamp(begin_ns)
     return FastBlock(
         height=height,
         block_time=begin,
@@ -49,6 +56,20 @@ def block(second: int, ingress_ms: float, height: int = 1) -> FastBlock:
         begin_ns=begin_ns,
         ingress_ns=round(ingress_ms * 1_000_000),
     )
+
+
+def write_blocks(directory: Path, blocks) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for value in blocks:
+        record = {
+            "height": value.height,
+            "block_time": timestamp(value.begin_ns - value.ingress_ns),
+            "begin_block_wall_time": timestamp(value.begin_ns),
+        }
+        if value.apply_ns is not None:
+            record["apply_duration"] = value.apply_ns / 1_000_000_000
+        with (directory / utc_date_key(value.begin_ns)).open("a") as handle:
+            handle.write(json.dumps(record) + "\n")
 
 
 def config(root: Path) -> GuardConfig:
@@ -268,6 +289,166 @@ class StatisticsTest(unittest.TestCase):
         self.assertIsNone(exact_trailing_window([block(1, 100), block(59, 100)], 60))
 
 
+class DistributionWindowsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.guard = object.__new__(PeerGuard)
+        self.guard.config = config(Path(temporary.name))
+        self.guard.fast_block_dir = self.guard.config.data_dir / "node_fast_block_times"
+        self.guard.journal = SummaryJournal(self.guard.config.summary_dir, self.guard.config)
+
+    def test_apply_seconds_are_converted_without_dropping_ingress_samples(self) -> None:
+        base = {
+            "height": 1,
+            "block_time": "2026-09-03T00:00:00.000000000",
+            "begin_block_wall_time": "2026-09-03T00:00:00.150000123",
+        }
+        value = FastBlock.from_record({**base, "apply_duration": 0.012345678})
+        self.assertEqual(value.apply_ns, 12_345_678)
+        self.assertEqual(value.ingress_ns, 150_000_123)
+        self.assertIsNone(FastBlock.from_record(base).apply_ns)
+        for invalid in (None, "bad", -1, float("nan"), float("inf")):
+            with self.subTest(invalid=invalid):
+                value = FastBlock.from_record({**base, "apply_duration": invalid})
+                self.assertIsNone(value.apply_ns)
+                self.assertEqual(value.ingress_ns, 150_000_123)
+
+    def test_missing_apply_and_empty_windows_are_explicit(self) -> None:
+        values = [replace(block(0, 100, 1), apply_ns=10_000_000), block(1, 200, 3)]
+        result = summarize_window(values, values[0].begin_ns, values[-1].begin_ns,
+                                  start_inclusive=True)
+        self.assertEqual(result["node_ingress_ms"]["count"], 2)
+        self.assertEqual(result["apply_time_ms"]["count"], 1)
+        self.assertEqual(result["apply_time_ms"]["missing_count"], 1)
+        self.assertEqual(result["apply_time_ms"]["mean_ms"], 10)
+        self.assertEqual(result["measurement"]["missing_height_count"], 1)
+        empty = summarize_window([], 0, 1, start_inclusive=False)
+        self.assertEqual(empty["node_ingress_ms"]["count"], 0)
+        self.assertIsNone(empty["node_ingress_ms"]["p50_ms"])
+        self.assertIsNone(empty["apply_time_ms"]["mean_ms"])
+
+    def test_full_interval_keeps_other_sessions_and_spikes_but_only_recent_decides(self) -> None:
+        for old_ms, recent_ms, action in ((400, 100, "keep_peer"), (100, 400, "switch_peer")):
+            with self.subTest(action=action):
+                self.guard.journal.observations.clear()
+                for path in self.guard.fast_block_dir.glob("*"):
+                    path.unlink()
+                values = [replace(
+                    block(second, old_ms if second < -60 else recent_ms, second + 902),
+                    apply_ns=1_000_000_000 if second == -450 else 10_000_000,
+                ) for second in range(-901, 2)]
+                write_blocks(self.guard.fast_block_dir, values)
+                legacy = self.guard.journal.append({
+                    "evaluated_at": timestamp(values[1].begin_ns + 123),
+                    "measurement": {"finished_at": timestamp(values[1].begin_ns)},
+                })
+                context = PeerGuardFlowTest.context("1.1.1.1", "new-session")
+                context = replace(context, session=replace(
+                    context.session, first_begin_ns=block(-70, 0).begin_ns, first_height=832,
+                ))
+                recent = load_blocks_since(self.guard.fast_block_dir,
+                                           block(-60, 0).begin_ns, block(0, 0).begin_ns)
+                record = self.guard.observation("hourly", context, recent)
+                interval = record["check_interval"]
+                self.assertEqual(record["action"], action)
+                self.assertEqual(record["recent_window"]["node_ingress_ms"]["count"], 61)
+                self.assertEqual(record["node_ingress_ms"]["p50_ms"], recent_ms)
+                self.assertEqual(interval["node_ingress_ms"]["count"], 900)
+                self.assertEqual(interval["node_ingress_ms"]["p50_ms"], old_ms)
+                self.assertAlmostEqual(interval["node_ingress_ms"]["mean_ms"],
+                                       (839 * old_ms + 61 * recent_ms) / 900)
+                self.assertEqual(interval["apply_time_ms"]["count"], 900)
+                self.assertEqual(interval["apply_time_ms"]["max_ms"], 1000)
+                self.assertEqual(record["apply_time_ms"]["max_ms"], 10)
+                self.assertEqual(interval["window"]["duration_seconds"], 900)
+                self.assertEqual(interval["boundary_source"], "legacy_measurement")
+                self.assertEqual(record["measurement"], record["recent_window"]["measurement"])
+                saved = json.loads(self.guard.journal.json_path.read_text())
+                self.assertEqual(saved["observations"][0], legacy)
+
+    def test_restart_resumes_exact_nanosecond_boundary_even_after_a_delayed_check(self) -> None:
+        values = []
+        for second in range(-900, 1001):
+            value = block(second, 100, second + 901)
+            begin_ns = value.begin_ns + 123
+            values.append(replace(value, begin_ns=begin_ns,
+                                  begin_block_wall_time=timestamp(begin_ns), apply_ns=20_000_000))
+        write_blocks(self.guard.fast_block_dir, values)
+        first = self.guard.distribution_windows(values[840:901])
+        self.guard.journal.append(first)
+        self.assertEqual(first["check_interval"]["node_ingress_ms"]["count"], 900)
+        self.assertEqual(first["check_interval"]["boundary_source"], "bootstrap_15m")
+        self.guard.journal = SummaryJournal(self.guard.config.summary_dir, self.guard.config)
+        second = self.guard.distribution_windows(values[-61:])
+        interval = second["check_interval"]
+        self.assertEqual(interval["window"]["start_ns"], values[900].begin_ns)
+        self.assertEqual(interval["window"]["duration_seconds"], 1000)
+        self.assertEqual(interval["node_ingress_ms"]["count"], 1000)
+        self.assertEqual(interval["measurement"]["first_height"], values[901].height)
+        self.assertEqual(interval["measurement"]["last_height"], values[-1].height)
+        self.assertEqual(interval["previous_sequence"], 1)
+
+    def test_interval_reads_both_utc_dates_and_keeps_gap_samples(self) -> None:
+        values = [replace(block(second, second + 500, second + 500), apply_ns=30_000_000)
+                  for second in (-181, -180, -100, -50, 60, 61)]
+        write_blocks(self.guard.fast_block_dir, values)
+        self.guard.journal.append({"measurement": {"finished_at": timestamp(values[1].begin_ns)}})
+        result = self.guard.distribution_windows([values[-2]])["check_interval"]
+        self.assertEqual(sorted(p.name for p in self.guard.fast_block_dir.iterdir()),
+                         ["20260902", "20260903"])
+        self.assertEqual(result["node_ingress_ms"]["count"], 3)
+        self.assertEqual(result["node_ingress_ms"]["max_ms"], 560)
+        self.assertEqual(result["measurement"]["max_sample_gap_seconds"], 110)
+        self.assertEqual(result["apply_time_ms"]["count"], 3)
+
+    def test_stopped_output_does_not_advance_past_a_late_appended_block(self) -> None:
+        first = block(0, 100)
+        write_blocks(self.guard.fast_block_dir, [first])
+        self.guard.journal.append(self.guard.distribution_windows([first]))
+        stopped = self.guard.distribution_windows([], end_ns=block(60, 0).begin_ns)
+        self.assertEqual(stopped["recent_window"]["node_ingress_ms"]["count"], 0)
+        self.assertEqual(stopped["check_interval"]["node_ingress_ms"]["count"], 0)
+        self.assertEqual(stopped["check_interval"]["data_cutoff_ns"], first.begin_ns)
+        self.guard.journal.append(stopped)
+        delayed, latest = block(30, 500, 2), block(120, 100, 3)
+        write_blocks(self.guard.fast_block_dir, [delayed, latest])
+        resumed = self.guard.distribution_windows([latest])["check_interval"]
+        self.assertEqual(resumed["window"]["start_ns"], first.begin_ns)
+        self.assertEqual(resumed["node_ingress_ms"]["count"], 2)
+        self.assertEqual(resumed["node_ingress_ms"]["max_ms"], 500)
+
+    def test_latest_minute_reads_a_bounded_tail_and_excludes_older_boundary_sample(self) -> None:
+        values = [block(-61, 10_000, 1)] + [block(s, 100, s + 62) for s in range(-59, 1)]
+        write_blocks(self.guard.fast_block_dir, [block(-86_400, 50, 0)] + values)
+        context = PeerGuardFlowTest.context("1.1.1.1", "old-session")
+        context = replace(context, session=replace(context.session,
+                          first_begin_ns=block(-86_400, 0).begin_ns))
+        self.guard.context_is_current = Mock(return_value=True)
+        with patch("peer_guard.time.time_ns", return_value=values[-1].begin_ns), patch(
+            "peer_guard.load_blocks_since", wraps=load_blocks_since
+        ) as reader, patch("peer_guard.time.sleep", side_effect=AssertionError("should not wait")):
+            result = self.guard.wait_for_measurement(context, time.monotonic() + 5)
+        self.assertEqual([b.height for b in result], [b.height for b in values[1:]])
+        self.assertEqual(reader.call_count, 1)
+        self.assertEqual(reader.call_args.args[1], values[-1].begin_ns - 80_000_000_000)
+        self.assertEqual(reader.call_args.args[2], values[-1].begin_ns)
+        self.assertEqual(summarize(result, ())["max_ms"], 100)
+
+    def test_stale_minute_is_never_accepted(self) -> None:
+        values = [block(second, 100, second + 1) for second in range(61)]
+        write_blocks(self.guard.fast_block_dir, values)
+        self.guard.context_is_current = Mock(return_value=True)
+        elapsed = [0.0]
+        def sleep(seconds):
+            elapsed[0] += seconds
+        with patch("peer_guard.time.time_ns", return_value=block(90, 0).begin_ns), patch(
+            "peer_guard.time.monotonic", side_effect=lambda: elapsed[0]
+        ), patch("peer_guard.time.sleep", side_effect=sleep), patch("peer_guard.log"):
+            with self.assertRaisesRegex(GuardError, "did not produce a continuous"):
+                self.guard.wait_for_measurement(PeerGuardFlowTest.context("1.1.1.1", "stale"), 1)
+
+
 class PeerGuardFlowTest(unittest.TestCase):
     @staticmethod
     def context(peer_ip: str, event_id: str) -> PeerContext:
@@ -348,8 +529,8 @@ class PeerGuardFlowTest(unittest.TestCase):
             guard.current_context = Mock(side_effect=[old, new, new])
             guard.wait_for_measurement = Mock(return_value=[block(0, 100), block(60, 100)])
             guard.wait_for_warmup = Mock(side_effect=AssertionError("unexpected warm-up"))
-            guard.journal = Mock()
-            guard.journal.append.side_effect = lambda record: record
+            guard.journal = SummaryJournal(guard.config.summary_dir, guard.config)
+            guard.journal.append = Mock(wraps=guard.journal.append)
 
             with patch("peer_guard.DEPLOY_LOCK_PATH", deploy_lock), patch(
                 "peer_guard.time.time_ns", return_value=disconnected_at
@@ -493,10 +674,12 @@ class PeerGuardFlowTest(unittest.TestCase):
                     guard.fast_block_dir = Path(temporary)
                     guard.context_is_current = Mock(return_value=True)
                     guard.fresh = Mock(return_value=True)
-                    available = iter((blocks[:91], blocks))
-                    def read_blocks(_directory, lower_ns):
-                        return [b for b in next(available) if b.begin_ns >= lower_ns]
-                    with patch("peer_guard.load_blocks_since", side_effect=read_blocks) as reader:
+                    available = [blocks[:91], blocks]
+                    def read_blocks(_directory, lower_ns, upper_ns):
+                        return [b for b in available.pop(0) if lower_ns <= b.begin_ns <= upper_ns]
+                    with patch("peer_guard.load_blocks_since", side_effect=read_blocks) as reader, patch(
+                        "peer_guard.time.time_ns", side_effect=lambda: available[0][-1].begin_ns
+                    ):
                         window = guard.wait_for_measurement(context, time.monotonic() + 10)
                     if mean_target is not None:
                         # Ninety seconds after connection is too soon: wait for
@@ -530,8 +713,8 @@ class PeerGuardFlowTest(unittest.TestCase):
                 [block(0, 159.999), block(60, 159.999)],
             ])
             guard.wait_for_warmup = Mock(side_effect=AssertionError("unexpected warm-up"))
-            guard.journal = Mock()
-            guard.journal.append.side_effect = lambda record: record
+            guard.journal = SummaryJournal(guard.config.summary_dir, guard.config)
+            guard.journal.append = Mock(wraps=guard.journal.append)
 
             self.assertEqual(guard.hourly(force_switch=True, require_different_ip=True), 0)
             self.assertEqual(guard.switch_peer.call_count, 4)
@@ -570,8 +753,8 @@ class PeerGuardFlowTest(unittest.TestCase):
             ])
             guard.wait_for_warmup = Mock(return_value=True)
             guard.run_fresh_deploy = Mock()
-            guard.journal = Mock()
-            guard.journal.append.side_effect = lambda record: record
+            guard.journal = SummaryJournal(guard.config.summary_dir, guard.config)
+            guard.journal.append = Mock(wraps=guard.journal.append)
 
             self.assertEqual(guard.hourly(force_switch=True, require_different_ip=True), 0)
             guard.run_fresh_deploy.assert_called_once()
@@ -689,12 +872,7 @@ class PeerGuardFlowTest(unittest.TestCase):
             guard = object.__new__(PeerGuard)
             guard.config = config(Path(temporary))
 
-            class FakeJournal:
-                @staticmethod
-                def append(record):
-                    return record
-
-            guard.journal = FakeJournal()
+            guard.journal = SummaryJournal(guard.config.summary_dir, guard.config)
             result = guard.observation(
                 "hourly",
                 self.context("1.1.1.1", "event"),
@@ -713,9 +891,7 @@ class PeerGuardFlowTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             guard = object.__new__(PeerGuard)
             guard.config = config(Path(temporary))
-            guard.journal = type(
-                "FakeJournal", (), {"append": lambda _self, record: record}
-            )()
+            guard.journal = SummaryJournal(guard.config.summary_dir, guard.config)
             result = guard.observation(
                 "hourly",
                 self.context("1.1.1.1", "event"),
@@ -1042,7 +1218,7 @@ class JournalAndNetworkTest(unittest.TestCase):
                 }
             )
             saved = json.loads((root / "automatic" / "summary.json").read_text())
-            self.assertEqual(saved["schema_version"], 5)
+            self.assertEqual(saved["schema_version"], 6)
             self.assertEqual(saved["observation_count"], 1)
             self.assertEqual(saved["observations"], [record])
             reopened = SummaryJournal(root / "automatic", config(root))
