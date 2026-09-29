@@ -1,0 +1,32 @@
+[Unit]
+Description=One-second Hyperliquid node and system monitoring (24 hour retention)
+After=docker.service
+Wants=docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=root
+Group=ec2-user
+WorkingDirectory=/home/ec2-user/hl/node
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /home/ec2-user/hl/node/monitor/monitor.py --retention-hours 24 --cleanup-seconds 300
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+Nice=10
+CPUQuota=20%
+CPUQuotaPeriodSec=1s
+MemoryMax=192M
+UMask=0002
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+PrivateTmp=true
+ReadWritePaths=/home/ec2-user/hl/node/data/system-monitor
+
+[Install]
+WantedBy=multi-user.target
