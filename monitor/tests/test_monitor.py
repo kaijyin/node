@@ -13,6 +13,20 @@ DAY = 86400 * NS
 BASE = M.parse_ns('2026-09-28T12:00:00.000000000Z')
 
 
+def stat_line(pid=7, name='worker (main)', start=10, user=120, system=30, ppid=1):
+    fields = ['0'] * 20
+    fields[0], fields[1] = 'R', str(ppid)
+    fields[11], fields[12] = str(user), str(system)
+    fields[13], fields[14] = '99999', '99999'  # Reaped child CPU is not this process's CPU.
+    fields[19] = str(start)
+    return f'{pid} ({name}) ' + ' '.join(fields)
+
+
+def process(pid, cpu, read=0, write=0, start=10):
+    return {'pid': pid, 'ppid': 1, 'name': 'worker', 'start_ticks': start, 'cpu_ticks': cpu,
+            'io': {'read_bytes': read, 'write_bytes': write, 'cancelled_write_bytes': 0}}
+
+
 class MetricsTests(unittest.TestCase):
     def test_disk_rates_latency_and_counter_reset(self):
         before = [100] * 11
@@ -57,6 +71,111 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(M.parse_ns('2026-09-28T12:00:00.123456789'), BASE + 123456789)
         self.assertEqual(M.utc(BASE + 123456789), '2026-09-28T12:00:00.123456789Z')
         self.assertAlmostEqual(M.percentile([100, 200, 300], .95), 290)
+
+    def test_cpu_and_io_rank_deltas_not_lifetime_totals_or_only_writes(self):
+        before = {1: process(1, 90000, write=900_000_000),
+                  2: process(2, 100), 3: process(3, 100)}
+        after = {1: process(1, 90002, write=902_000_000),
+                 2: process(2, 600, read=20_000_000),
+                 3: process(3, 200, write=4_000_000)}
+        with patch.object(M, 'CLOCK_TICKS', 100):
+            activity = M.process_activity(after, before, 2, 1000)
+        self.assertEqual(M.rank_processes(activity, 'cpu_usage_pct', 1)[0]['pid'], 2)
+        self.assertEqual(M.rank_processes(activity, 'cpu_usage_pct', 1)[0]['cpu_usage_pct'], 250)
+        self.assertEqual(M.rank_processes(activity, 'total_MB_s', 1)[0]['pid'], 2)
+        self.assertEqual(M.rank_processes(activity, 'total_MB_s', 1)[0]['total_MB_s'], 10)
+        self.assertEqual(M.rank_processes(activity, 'write_MB_s', 1)[0]['pid'], 3)
+
+    def test_new_process_cpu_pid_reuse_missing_io_and_counter_reset(self):
+        before = {7: process(7, 90000), 8: process(8, 100), 9: process(9, 100)}
+        before[8]['io'] = None
+        after = {7: process(7, 30, start=110), 8: process(8, 150, read=999_000_000),
+                 9: process(9, 90, write=2_000_000), 10: process(10, 999999, start=20)}
+        with patch.object(M, 'CLOCK_TICKS', 100):
+            rows = {r['pid']: r for r in M.process_activity(after, before, 1, 100)}
+        self.assertEqual(set(rows), {7, 8, 9})
+        self.assertEqual(rows[7]['cpu_usage_pct'], 30)
+        self.assertTrue(rows[7]['new_process'])
+        self.assertEqual(rows[8]['cpu_usage_pct'], 50)
+        self.assertIsNone(rows[8]['total_MB_s'])
+        self.assertIsNone(rows[9]['cpu_usage_pct'])
+        self.assertEqual(rows[9]['write_MB_s'], 2)
+
+    def test_commands_only_read_for_unique_winners_and_refresh_after_exec(self):
+        before = {i: process(i, 0) for i in (1, 2, 3)}
+        after = {1: process(1, 100, read=20_000_000), 2: process(2, 1, write=10_000_000),
+                 3: process(3, 0)}
+        with patch.object(M, 'process_details', return_value={'command': 'first'}) as details:
+            ranked = M.process_rankings(after, before, 1, 100, 1)
+            self.assertEqual(details.call_count, 2)
+            self.assertEqual({call.args[0]['pid'] for call in details.call_args_list}, {1, 2})
+            self.assertEqual(ranked['top_cpu'][0]['command'], 'first')
+        with patch.object(M, 'process_details', return_value={'command': 'after-exec'}):
+            ranked = M.process_rankings(after, before, 1, 100, 1)
+            self.assertEqual(ranked['top_cpu'][0]['command'], 'after-exec')
+
+
+class ProcessDetailsTests(unittest.TestCase):
+    def test_stat_scan_keeps_cpu_when_io_disappears(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / '7'
+            root.mkdir()
+            (root / 'stat').write_text(stat_line())
+            rows, denied, vanished = M.scan_processes(folder)
+            self.assertEqual(rows[7]['cpu_ticks'], 150)
+            self.assertEqual(rows[7]['name'], 'worker (main)')
+            self.assertEqual(rows[7]['ppid'], 1)
+            self.assertEqual(rows[7]['start_ticks'], 10)
+            self.assertIsNone(rows[7]['io'])
+            self.assertEqual((denied, vanished), (0, 1))
+
+    def test_command_identity_parent_scope_and_pid_reuse(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / '7'
+            root.mkdir()
+            (root / 'stat').write_text(stat_line())
+            (root / 'cmdline').write_bytes(b'python3\0script with spaces.py\0--coin\0BTC\0')
+            (root / 'exe').symlink_to('/usr/bin/python3')
+            (root / 'cgroup').write_text('0::/system.slice/test.service\n')
+            result = M.process_details(process(7, 1), folder)
+            self.assertEqual(result['command'], "python3 'script with spaces.py' --coin BTC")
+            self.assertEqual(result['exe'], '/usr/bin/python3')
+            self.assertEqual(result['name'], 'python3')
+            self.assertEqual(result['cgroup'], '/system.slice/test.service')
+            self.assertEqual(result['command_status'], 'ok')
+            # Reuse during the extra lookups must not associate a new command.
+            with patch.object(M, 'process_stat', side_effect=[{'start_ticks': 10}, {'start_ticks': 11}]):
+                reused = M.process_details(process(7, 1), folder)
+            self.assertEqual(reused['command_status'], 'pid_reused')
+            self.assertIsNone(reused['command'])
+            self.assertIsNone(reused['exe'])
+            with patch.object(M, 'process_stat', side_effect=[{'start_ticks': 10}, PermissionError()]):
+                denied = M.process_details(process(7, 1), folder)
+            self.assertEqual(denied['command_status'], 'permission_denied')
+            self.assertIsNone(denied['command'])
+            self.assertIsNone(denied['exe'])
+
+    def test_empty_exited_truncated_and_redacted_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = M.process_details(process(7, 1), folder)
+            self.assertEqual(missing['command_status'], 'exited_or_unreadable')
+            root = Path(folder) / '7'
+            root.mkdir()
+            (root / 'stat').write_text(stat_line())
+            (root / 'cmdline').write_bytes(b'')
+            result = M.process_details(process(7, 1), folder)
+            self.assertEqual(result['command_status'], 'empty')
+            self.assertIsNone(result['command'])
+        raw = b'worker\0--private-key\0very-secret\0--token=also-secret\0Authorization: Bearer hidden\0'
+        command, truncated, redacted = M.format_command(raw)
+        self.assertTrue(redacted)
+        self.assertFalse(truncated)
+        for secret in ('very-secret', 'also-secret', 'hidden'):
+            self.assertNotIn(secret, command)
+        self.assertEqual(M.format_command(b'tool\0\0')[0], "tool ''")
+        command, truncated, _ = M.format_command(b'x' * (M.COMMAND_BYTES + 1))
+        self.assertTrue(truncated)
+        self.assertEqual(len(command), M.COMMAND_BYTES)
 
 
 class StorageTests(unittest.TestCase):
@@ -128,6 +247,25 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]['node_pid'], '123')
         self.assertEqual(rows[1]['node_pid'], '')
+
+    def test_csv_export_mixes_old_and_new_process_metrics(self):
+        old = {'interval_s': 1, 'collection_ms': 2, 'device': 'nvme0n1',
+               'disk': {}, 'system': {}, 'node': {}, 'top_writers': [], 'health': {}}
+        new = {**old, 'metrics_version': 2, 'process_scan_ms': 1,
+               'top_cpu': [{'pid': 7, 'command': 'worker --coin BTC', 'cpu_usage_pct': 150}],
+               'top_io': [{'pid': 8, 'command': 'reader', 'total_MB_s': 100}],
+               'monitor': {'pid': 9, 'cpu_usage_pct': 3}}
+        self.store.append(BASE, BASE + NS, old, [], DAY)
+        self.store.append(BASE + NS, BASE + 2 * NS, new, [], DAY)
+        out = Path(self.temp.name) / 'mixed.csv'
+        with patch.object(M.time, 'time_ns', return_value=BASE + 3 * NS):
+            M.export_csv(self.path, out, 60)
+        with out.open() as f:
+            rows = list(M.csv.DictReader(f))
+        self.assertEqual(json.loads(rows[0]['top_cpu_json']), [])
+        self.assertEqual(json.loads(rows[1]['top_cpu_json'])[0]['cpu_usage_pct'], 150)
+        self.assertEqual(json.loads(rows[1]['top_io_json'])[0]['pid'], 8)
+        self.assertEqual(json.loads(rows[1]['monitor_json'])['cpu_usage_pct'], 3)
 
 
 class TailTests(unittest.TestCase):

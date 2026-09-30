@@ -5,10 +5,13 @@ import calendar
 import csv
 import datetime as dt
 import fcntl
+import heapq
 import json
 import math
 import os
 from pathlib import Path
+import re
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -16,6 +19,8 @@ import sys
 import time
 
 NS = 1_000_000_000
+CLOCK_TICKS = os.sysconf('SC_CLK_TCK')
+COMMAND_BYTES = 2048
 NODE_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = NODE_ROOT / 'data/system-monitor/monitor.sqlite'
 
@@ -85,19 +90,25 @@ def counters(text):
     return {key.rstrip(':'): int(value) for key, value in (line.split()[:2] for line in text.splitlines())}
 
 
-def scan_processes():
+def process_stat(text):
+    closing = text.rfind(')')
+    rest = text[closing + 2:].split()
+    return {'name': text[text.find('(') + 1:closing], 'ppid': int(rest[1]),
+            'cpu_ticks': int(rest[11]) + int(rest[12]), 'start_ticks': int(rest[19])}
+
+
+def scan_processes(proc_root='/proc'):
     result, denied, vanished = {}, 0, 0
-    for entry in os.scandir('/proc'):
+    for entry in os.scandir(proc_root):
         if not entry.name.isdigit():
             continue
         try:
             root = Path(entry.path)
-            stat = (root / 'stat').read_text()
-            closing = stat.rfind(')')
-            rest = stat[closing + 2:].split()
             pid = int(entry.name)
-            result[pid] = {'pid': pid, 'name': stat[stat.find('(') + 1:closing],
-                           'start_ticks': int(rest[19]), 'io': counters((root / 'io').read_text())}
+            item = {'pid': pid, **process_stat((root / 'stat').read_text()), 'io': None}
+            result[pid] = item
+            # CPU ranking remains usable when I/O counters cannot be read.
+            item['io'] = counters((root / 'io').read_text())
         except PermissionError:
             denied += 1
         except (FileNotFoundError, ProcessLookupError):
@@ -107,25 +118,116 @@ def scan_processes():
     return result, denied, vanished
 
 
-def process_writers(current, previous, seconds, previous_boot_ticks, count):
-    writers = []
+def process_activity(current, previous, seconds, previous_boot_ticks):
+    activity = []
     for pid, item in current.items():
         old = previous.get(pid)
         if old is not None and old['start_ticks'] != item['start_ticks']:
             old = None
         if old is None and item['start_ticks'] < previous_boot_ticks:
             continue  # An old process newly visible is not a one-second burst.
-        before = old['io'] if old else {}
-        delta = {key: item['io'].get(key, 0) - before.get(key, 0)
-                 for key in ('write_bytes', 'read_bytes', 'cancelled_write_bytes')}
-        if min(delta.values()) < 0 or delta['write_bytes'] <= 0:
+        row = {'pid': pid, 'ppid': item.get('ppid'), 'start_ticks': item['start_ticks'],
+               'name': item['name'], 'new_process': old is None, 'cpu_usage_pct': None,
+               'write_MB_s': None, 'read_MB_s': None, 'total_MB_s': None,
+               'cancelled_write_MB_s': None}
+        ticks = item.get('cpu_ticks')
+        before_ticks = old.get('cpu_ticks') if old else 0
+        if ticks is not None and before_ticks is not None and ticks >= before_ticks:
+            row['cpu_usage_pct'] = (ticks - before_ticks) / CLOCK_TICKS / seconds * 100
+        before_io = old.get('io') if old else {}
+        if item['io'] is not None and before_io is not None:
+            delta = {key: item['io'].get(key, 0) - before_io.get(key, 0)
+                     for key in ('write_bytes', 'read_bytes', 'cancelled_write_bytes')}
+            if min(delta.values()) >= 0:
+                row.update(write_MB_s=delta['write_bytes'] / seconds / 1e6,
+                           read_MB_s=delta['read_bytes'] / seconds / 1e6,
+                           total_MB_s=(delta['read_bytes'] + delta['write_bytes']) / seconds / 1e6,
+                           cancelled_write_MB_s=delta['cancelled_write_bytes'] / seconds / 1e6)
+        activity.append(row)
+    return activity
+
+
+def rank_processes(activity, key, count):
+    return heapq.nsmallest(count, (row for row in activity if (row[key] or 0) > 0),
+                          key=lambda row: (-row[key], row['pid']))
+
+
+def process_writers(current, previous, seconds, previous_boot_ticks, count):
+    return rank_processes(process_activity(current, previous, seconds, previous_boot_ticks),
+                          'write_MB_s', count)
+
+
+def format_command(raw):
+    """Bound command storage and mask obvious credential options/assignments."""
+    truncated = len(raw) > COMMAND_BYTES
+    bounded = raw[:COMMAND_BYTES]
+    if bounded.endswith(b'\0'):
+        bounded = bounded[:-1]
+    argv = bounded.decode('utf-8', errors='replace').split('\0')
+    sensitive = {'key', 'privatekey', 'apikey', 'secret', 'secretkey', 'token',
+                 'accesstoken', 'authtoken', 'password', 'passwd', 'passphrase',
+                 'awssecretaccesskey', 'awssessiontoken', 'authorization'}
+    redact_next, redacted = False, False
+    for i, arg in enumerate(argv):
+        if redact_next:
+            argv[i], redact_next, redacted = '[REDACTED]', False, True
             continue
-        writers.append({'pid': pid, 'start_ticks': item['start_ticks'], 'name': item['name'],
-                        'write_MB_s': delta['write_bytes'] / seconds / 1e6,
-                        'read_MB_s': delta['read_bytes'] / seconds / 1e6,
-                        'cancelled_write_MB_s': delta['cancelled_write_bytes'] / seconds / 1e6,
-                        'new_process': old is None})
-    return sorted(writers, key=lambda row: (-row['write_MB_s'], row['pid']))[:count]
+        key, equals, _value = arg.partition('=')
+        normalized = key.lstrip('-').lower().replace('-', '').replace('_', '')
+        if normalized in sensitive and (equals or arg.startswith('-')):
+            if equals:
+                argv[i], redacted = key + '=[REDACTED]', True
+            else:
+                redact_next = True
+        elif re.match(r'(?i)^(authorization|proxy-authorization)\s*:', arg):
+            argv[i], redacted = arg.split(':', 1)[0] + ': [REDACTED]', True
+    return shlex.join(argv), truncated, redacted
+
+
+def process_details(row, proc_root='/proc'):
+    root = Path(proc_root) / str(row['pid'])
+    result = {'exe': None, 'command': None, 'command_status': 'unavailable',
+              'command_truncated': False, 'command_redacted': False, 'cgroup': None}
+    try:
+        if process_stat((root / 'stat').read_text())['start_ticks'] != row['start_ticks']:
+            result['command_status'] = 'pid_reused'
+            return result
+        with (root / 'cmdline').open('rb') as f:
+            raw = f.read(COMMAND_BYTES + 1)
+        command, truncated, redacted = format_command(raw) if raw else (None, False, False)
+        try:
+            result['exe'] = os.readlink(root / 'exe').removesuffix(' (deleted)')
+        except OSError:
+            pass
+        try:
+            result['cgroup'] = next((line[3:] for line in (root / 'cgroup').read_text().splitlines()
+                                     if line.startswith('0::')), None)
+        except OSError:
+            pass
+        # Never attach another process's command to counters from a recycled PID.
+        if process_stat((root / 'stat').read_text())['start_ticks'] != row['start_ticks']:
+            return {**result, 'exe': None, 'cgroup': None, 'command_status': 'pid_reused'}
+        result.update(command=command, command_status='ok' if raw else 'empty',
+                      command_truncated=truncated, command_redacted=redacted)
+        if result['exe']:
+            result['name'] = Path(result['exe']).name
+    except PermissionError:
+        result.update(exe=None, cgroup=None, command_status='permission_denied')
+    except (OSError, ValueError, IndexError):
+        result.update(exe=None, cgroup=None, command_status='exited_or_unreadable')
+    return result
+
+
+def process_rankings(current, previous, seconds, previous_boot_ticks, count):
+    activity = process_activity(current, previous, seconds, previous_boot_ticks)
+    rankings = {name: rank_processes(activity, key, count) for name, key in
+                [('top_cpu', 'cpu_usage_pct'), ('top_io', 'total_MB_s'), ('top_writers', 'write_MB_s')]}
+    # Shared winners need just one command/exe/cgroup lookup per sample. Refresh
+    # every sample because exec() can change a command without changing start ticks.
+    selected = {(row['pid'], row['start_ticks']): row for rows in rankings.values() for row in rows}
+    for row in selected.values():
+        row.update(process_details(row))
+    return rankings
 
 
 class NodeContainer:
@@ -161,6 +263,7 @@ def snapshot(device, container):
     container.resolve()
     errors = [container.error] if container.error else []
     wall, mono = time.time_ns(), time.monotonic_ns()
+    boot_ticks = int(time.clock_gettime(time.CLOCK_BOOTTIME) * CLOCK_TICKS)
     raw_disk = read_text(f'/sys/class/block/{device}/stat', errors, 'disk')
     raw_cpu = read_text('/proc/stat', errors, 'cpu')
     raw_memory = read_text('/proc/meminfo', errors, 'memory')
@@ -172,7 +275,9 @@ def snapshot(device, container):
         for key in ('io.pressure', 'cpu.pressure', 'cpu.stat', 'io.stat', 'io.max'):
             node[key] = read_text(container.path / key, errors, 'node ' + key)
     # Capture device and cgroup counters together, before the slower PID scan.
+    scan_started = time.monotonic_ns()
     processes, denied, vanished = scan_processes()
+    process_scan_ms = (time.monotonic_ns() - scan_started) / 1e6
     if container.path:
         candidates = []
         expected = '/' + str(container.path.relative_to('/sys/fs/cgroup'))
@@ -189,7 +294,9 @@ def snapshot(device, container):
             chosen = max(candidates, key=lambda value: value['start_ticks'])
             node.update(pid=chosen['pid'], start_ticks=chosen['start_ticks'])
         node['process_count'] = len(candidates)
-    return {'wall': wall, 'mono': mono, 'boot_ticks': int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf('SC_CLK_TCK')),
+    self_memory = read_text('/proc/self/statm', errors, 'monitor memory')
+    rss_mib = int(self_memory.split()[1]) * os.sysconf('SC_PAGE_SIZE') / 1024**2 if self_memory else None
+    return {'wall': wall, 'mono': mono, 'boot_ticks': boot_ticks,
             'disk': [int(v) for v in raw_disk.split()] if raw_disk else None,
             'cpu': [int(v) for v in raw_cpu.splitlines()[0].split()[1:9]] if raw_cpu else None,
             'memory': counters(raw_memory) if raw_memory else {},
@@ -197,12 +304,16 @@ def snapshot(device, container):
             'host_cpu': pressure(host_cpu) if host_cpu else None,
             'processes': processes, 'node': node, 'errors': errors,
             'process_denied': denied, 'process_vanished': vanished,
+            'monitor_cpu_ns': time.process_time_ns(), 'monitor_rss_MiB': rss_mib,
+            'process_scan_ms': process_scan_ms,
             'collection_ms': (time.monotonic_ns() - started) / 1e6}
 
 
 def build_metrics(current, previous, device, top_count):
+    started = time.monotonic_ns()
     seconds = (current['mono'] - previous['mono']) / NS
-    metrics = {'interval_s': seconds, 'collection_ms': current['collection_ms'],
+    metrics = {'metrics_version': 2, 'interval_s': seconds, 'collection_ms': current['collection_ms'],
+               'process_scan_ms': current['process_scan_ms'],
                'device': device, 'disk': disk_delta(current['disk'], previous['disk'], seconds)}
     system = dict.fromkeys(('cpu_busy_pct', 'iowait_pct', 'steal_pct'))
     for prefix, key, kinds in [('io', 'host_io', ('some', 'full')), ('cpu', 'host_cpu', ('some',))]:
@@ -234,19 +345,17 @@ def build_metrics(current, previous, device, top_count):
         if delta >= 0:
             node['cpu_usage_pct'] = delta / seconds / 10_000
     metrics['node'] = node
-    metrics['top_writers'] = process_writers(current['processes'], previous['processes'], seconds,
-                                            previous['boot_ticks'], top_count)
-    for writer in metrics['top_writers']:
-        try:
-            # comm is limited to 15 bytes; resolve only the selected writers.
-            writer['name'] = Path(os.readlink(f'/proc/{writer["pid"]}/exe')).name.removesuffix(' (deleted)')
-        except OSError:
-            pass
+    metrics.update(process_rankings(current['processes'], previous['processes'], seconds,
+                                    previous['boot_ticks'], top_count))
+    metrics['monitor'] = {'pid': os.getpid(), 'rss_MiB': current['monitor_rss_MiB'],
+                          'cpu_usage_pct': (current['monitor_cpu_ns'] - previous['monitor_cpu_ns'])
+                          / NS / seconds * 100}
     metrics['health'] = {'errors': current['errors'], 'processes_seen': len(current['processes']),
                          'process_permission_denied': current['process_denied'],
                          'processes_disappeared': current['process_vanished'],
                          'sample_overrun': seconds > 1.5,
                          'wall_clock_step': abs((current['wall'] - previous['wall']) / NS - seconds) > 0.25}
+    metrics['collection_ms'] += (time.monotonic_ns() - started) / 1e6
     return metrics
 
 
@@ -409,13 +518,15 @@ def export_csv(path, destination, minutes):
             for row in cursor:
                 record = {k: row[k] for k in row.keys() if k != 'metrics'}
                 values = json.loads(row['metrics'])
-                for key in ('interval_s', 'collection_ms', 'device'):
+                for key in ('metrics_version', 'interval_s', 'collection_ms', 'process_scan_ms', 'device'):
                     record[key] = values.get(key)
                 for section in ('disk', 'system', 'node'):
                     for key, value in values[section].items():
                         if key not in ('io_pressure', 'cpu_pressure') and not isinstance(value, dict):
                             record[section + '_' + key] = value
-                record['top_writers_json'] = json.dumps(values['top_writers'], separators=(',', ':'))
+                for section in ('top_cpu', 'top_io', 'top_writers'):
+                    record[section + '_json'] = json.dumps(values.get(section, []), separators=(',', ':'))
+                record['monitor_json'] = json.dumps(values.get('monitor', {}), separators=(',', ':'))
                 record['health_json'] = json.dumps(values['health'], separators=(',', ':'))
                 if writer is None:
                     writer = csv.DictWriter(out, fieldnames=list(record))
@@ -452,7 +563,7 @@ def run(args):
                     break
                 current = snapshot(args.device, container)
                 blocks, tail_health = tail.read(current['wall'])
-                metrics = build_metrics(current, previous, args.device, args.top_writers)
+                metrics = build_metrics(current, previous, args.device, args.top_processes)
                 metrics['health']['block_log'] = tail_health
                 if current['wall'] <= previous['wall'] or previous['wall'] < last_written:
                     # Never manufacture overlapping intervals after a backwards clock step.
@@ -482,13 +593,14 @@ def main():
     parser.add_argument('--container', default='hyperliquid-mainnet-node-1')
     parser.add_argument('--retention-hours', type=int, default=24)
     parser.add_argument('--cleanup-seconds', type=int, default=300)
-    parser.add_argument('--top-writers', type=int, default=5)
+    parser.add_argument('--top-processes', '--top-writers', dest='top_processes', type=int, default=5,
+                        help='Entries in each CPU, total I/O and write ranking (default: 5)')
     parser.add_argument('--samples', type=int, default=0, help='Stop after N samples; zero runs continuously')
     parser.add_argument('--status', action='store_true')
     parser.add_argument('--export-csv', type=Path)
     parser.add_argument('--minutes', type=float, default=60)
     args = parser.parse_args()
-    if (not 1 <= args.retention_hours <= 168 or not 1 <= args.top_writers <= 50 or
+    if (not 1 <= args.retention_hours <= 168 or not 1 <= args.top_processes <= 50 or
             args.samples < 0 or args.minutes <= 0 or args.cleanup_seconds < 1):
         parser.error('invalid retention, process count, sample count or export window')
     if not args.device or '/' in args.device:
