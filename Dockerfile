@@ -33,8 +33,8 @@ RUN curl --fail --location --retry 3 -o /home/$USERNAME/hl-visor "$HL_VISOR_URL"
     && gpg --batch --verify /home/$USERNAME/hl-visor.asc /home/$USERNAME/hl-visor \
     && chmod +x /home/$USERNAME/hl-visor
 
-# Expose gossip and local API ports.
-EXPOSE 3001 4000-4010
+# Expose gossip ports.
+EXPOSE 4000-4010
 
 # Run a non-validating node
 ENTRYPOINT ["/home/hluser/hl-visor", "run-non-validator"]

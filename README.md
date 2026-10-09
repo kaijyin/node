@@ -223,6 +223,10 @@ fresh deploy，完成后先预热 5 分钟，再评估最近 1 分钟窗口。�
 
 ## EVM 和 Info 服务器
 
+以下是上游可选功能说明。当前本地 Docker 部署不启用 Info 服务，也不映射
+其 HTTP 端口；orderbook 直接读取 ABCI 快照和流式文件，部署就绪检查读取
+`node_fast_block_times`。本地部署说明见 [README_misc.md](README_misc.md)。
+
 添加 `--serve-eth-rpc` 参数以启用 EVM JSON-RPC：
 
 ```bash

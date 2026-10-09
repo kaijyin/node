@@ -6,6 +6,8 @@ readonly GOSSIP_CONFIG_PATH="${WORKSPACE_DIR}/override_gossip_config.json"
 readonly COMPOSE_FILE="${WORKSPACE_DIR}/node/docker-compose.yml"
 readonly NO_SWAP_SETUP="${WORKSPACE_DIR}/node/install_no_swap.sh"
 readonly NODE_STATE_DIR="${WORKSPACE_DIR}/node/hyperliquid_data"
+readonly NODE_DATA_DIR="${HL_DATA_DIR:-${WORKSPACE_DIR}/node/data}"
+readonly NODE_READY_CHECK="${WORKSPACE_DIR}/node/wait_node_ready.py"
 readonly PEER_GUARD_PATH="${WORKSPACE_DIR}/node/peer_latency/peer_guard.py"
 readonly PEER_GUARD_SYSTEMD_DIR="${WORKSPACE_DIR}/node/peer_latency/systemd"
 readonly USER_SYSTEMD_DIR="/home/ec2-user/.config/systemd/user"
@@ -72,15 +74,21 @@ if [ ! -r "$GOSSIP_CONFIG_PATH" ]; then
     exit 1
 fi
 
-for command_name in curl jq flock; do
+for command_name in python3 jq flock; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         printf 'Required command is unavailable: %s\n' "$command_name" >&2
         exit 1
     fi
 done
 
+if [ ! -r "$NODE_READY_CHECK" ]; then
+    printf 'Node readiness check is missing or unreadable: %s\n' \
+        "$NODE_READY_CHECK" >&2
+    exit 1
+fi
+
 if [ "$PEER_GUARD_ENABLED" = "1" ]; then
-    for command_name in install python3 systemctl; do
+    for command_name in install systemctl; do
         if ! command -v "$command_name" >/dev/null 2>&1; then
             printf 'Required peer guard command is unavailable: %s\n' \
                 "$command_name" >&2
@@ -313,23 +321,15 @@ else
     "${compose_up[@]}"
 fi
 
-log "Waiting for the node info API"
-ready_deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
-until curl --silent --fail --max-time 3 \
-    --request POST \
-    --header 'Content-Type: application/json' \
-    --data '{"type":"meta"}' \
-    http://127.0.0.1:3001/info >/dev/null; do
-    if [ "$SECONDS" -ge "$ready_deadline" ]; then
-        printf 'Node info API did not become ready within %d seconds\n' \
-            "$READY_TIMEOUT_SECONDS" >&2
-        "${docker_command[@]}" compose -f "$COMPOSE_FILE" logs \
-            --no-color --tail=100 node orderbook >&2
-        exit 1
-    fi
-    sleep 5
-done
-log "Node info API is ready"
+log "Waiting for fresh, advancing node blocks"
+if ! python3 "$NODE_READY_CHECK" \
+    --blocks-dir "${NODE_DATA_DIR}/node_fast_block_times" \
+    --timeout-seconds "$READY_TIMEOUT_SECONDS"; then
+    "${docker_command[@]}" compose -f "$COMPOSE_FILE" logs \
+        --no-color --tail=100 node orderbook >&2
+    exit 1
+fi
+log "Node block stream is ready"
 
 log "Waiting for orderbook to remain running"
 orderbook_stable_since=0
@@ -392,5 +392,5 @@ if [ "$PEER_GUARD_ENABLED" = "1" ]; then
     systemctl --user restart hyperliquid-peer-guard.timer
 fi
 
-log "Deployment completed; node API, orderbook, and peer checks are ready"
+log "Deployment completed; node block stream, orderbook, and peer checks are ready"
 "${docker_command[@]}" compose -f "$COMPOSE_FILE" ps

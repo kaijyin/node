@@ -12,6 +12,7 @@ BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENT
 REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
 ABCI_RETENTION_MINUTES="${NODE_ABCI_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-120}}"
 STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-120}"
+MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-720}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
 
@@ -32,6 +33,7 @@ validate_retention NODE_BOOK_DIFF_RETENTION_MINUTES "$BOOK_DIFF_RETENTION_MINUTE
 validate_retention NODE_REPLICA_RETENTION_MINUTES "$REPLICA_RETENTION_MINUTES"
 validate_retention NODE_ABCI_RETENTION_MINUTES "$ABCI_RETENTION_MINUTES"
 validate_retention NODE_STREAMING_RETENTION_MINUTES "$STREAMING_RETENTION_MINUTES"
+validate_retention NODE_MEMPOOL_RETENTION_MINUTES "$MEMPOOL_RETENTION_MINUTES"
 validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
 
 log() {
@@ -73,7 +75,7 @@ delete_source() {
 }
 
 log "Cleanup run started"
-log "Retention minutes: fills=${FILLS_RETENTION_MINUTES}, twap=${TWAP_RETENTION_MINUTES}, order_statuses=${ORDER_STATUS_RETENTION_MINUTES}, book_diffs=${BOOK_DIFF_RETENTION_MINUTES}, replica_cmds=${REPLICA_RETENTION_MINUTES}, periodic_abci_states=${ABCI_RETENTION_MINUTES}"
+log "Retention minutes: fills=${FILLS_RETENTION_MINUTES}, twap=${TWAP_RETENTION_MINUTES}, order_statuses=${ORDER_STATUS_RETENTION_MINUTES}, book_diffs=${BOOK_DIFF_RETENTION_MINUTES}, replica_cmds=${REPLICA_RETENTION_MINUTES}, periodic_abci_states=${ABCI_RETENTION_MINUTES}, mempool_txs=${MEMPOOL_RETENTION_MINUTES}"
 
 # Stream files are live-only. Each stream has an independent retention window.
 prune_stream() {
@@ -97,6 +99,9 @@ prune_stream "node_fills_streaming" "$STREAMING_RETENTION_MINUTES"
 prune_stream "node_twap_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
 prune_stream "node_order_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
 prune_stream "node_raw_book_diffs_streaming" "$STREAMING_RETENTION_MINUTES"
+# Hourly mempool files expire by their last write, preserving the active file
+# and any boundary-hour file that still contains data from the last 12 hours.
+prune_stream "mempool_txs" "$MEMPOOL_RETENTION_MINUTES"
 
 # actions-and-responses creates immutable replica shards. These are also
 # live-only and use their own retention window.
