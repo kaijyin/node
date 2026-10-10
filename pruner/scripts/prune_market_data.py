@@ -20,11 +20,34 @@ from urllib.parse import quote
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot']
+MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
 _crc_lib = None
+_zstd_lib = None
+
+
+def mempool_frame(data):
+    global _zstd_lib
+    if _zstd_lib is None:
+        lib = ctypes.CDLL('libzstd.so.1')
+        lib.ZSTD_getFrameContentSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.ZSTD_getFrameContentSize.restype = ctypes.c_ulonglong
+        lib.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+        lib.ZSTD_decompress.restype = ctypes.c_size_t
+        lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+        lib.ZSTD_isError.restype = ctypes.c_uint
+        _zstd_lib = lib
+    size = _zstd_lib.ZSTD_getFrameContentSize(data, len(data))
+    if size > 512 * 1024 * 1024:
+        raise ValueError('invalid mempool frame size')
+    out = ctypes.create_string_buffer(size)
+    result = _zstd_lib.ZSTD_decompress(out, size, data, len(data))
+    if _zstd_lib.ZSTD_isError(result) or result != size:
+        raise ValueError('corrupt mempool Zstd frame')
+    return json.loads(out.raw)
 
 
 def crc(data):
@@ -101,7 +124,7 @@ class Session:
         sequence, bucket, offset, size, coin, kind, part, count = struct.unpack_from('<QQQIHHHH', raw)
         periodic = raw[36]
         segment = int.from_bytes(raw[37:44], 'little')
-        if coin >= len(self.coins) or kind >= len(NAMES) or part != 0 or count != 1 or periodic != 0 or not segment or not size or offset < 16:
+        if coin >= len(self.coins) or kind >= len(NAMES) or part != 0 or count != 1 or periodic != 0 or not segment or not size or (kind != 7 and offset < 16):
             raise ValueError('invalid index record')
         return dict(sequence=sequence, bucket=bucket, offset=offset, size=size,
                     coin=coin, kind=kind, periodic=False, segment=segment)
@@ -131,10 +154,14 @@ class Session:
         return loc
 
     def path(self, loc):
-        stem, suffix = NAMES[loc['kind']].split('.')
         tag = 'checkpoint-' if loc['periodic'] else ''
         bucket = dt.datetime.fromtimestamp(loc['bucket'], dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        path = self.root / coin_dir(self.coins[loc['coin']]) / bucket / f'{stem}.{self.id}.{tag}{loc["segment"]}.{suffix}'
+        if loc['kind'] == 7:
+            name = f'mempool_txn.{self.id}.jsonl.zst'
+        else:
+            stem, suffix = NAMES[loc['kind']].split('.')
+            name = f'{stem}.{self.id}.{tag}{loc["segment"]}.{suffix}'
+        path = self.root / coin_dir(self.coins[loc['coin']]) / bucket / name
         if not path.exists() and loc['kind'] in (2, 6):
             path = path.with_name(path.name.replace('fills.', 'trades.', 1))
         if path.is_symlink():
@@ -143,6 +170,15 @@ class Session:
 
     def event(self, loc, verify=False):
         path = self.path(loc)
+        if loc['kind'] == 7:
+            if loc['size'] > 512 * 1024 * 1024 or loc['periodic']:
+                raise ValueError('invalid mempool frame location')
+            row = mempool_frame(read_at(path, loc['offset'], loc['size']))
+            if (row.get('schema_version') != 1 or row['session_id'] != self.id or
+                    row['sequence'] != loc['sequence'] or row['coin'] != self.coins[loc['coin']] or
+                    row['receive_time_ns'] < 0 or row['publish_time_ns'] < row['receive_time_ns']):
+                raise ValueError('invalid mempool archive identity')
+            return row['publish_time_ns'], (loc['coin'], 7, None)
         magic, version, kind = struct.unpack('<QII', read_at(path, 0, 16))
         frame = read_at(path, loc['offset'], 24)
         encoded_size, checksum, sequence, session = struct.unpack('<IIQQ', frame)
@@ -153,7 +189,7 @@ class Session:
         if verify and crc(data) != checksum:
             raise ValueError('payload CRC mismatch: ' + str(path))
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in (2, 3, 4, 5) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in (2, 3, 4, 5, 6, 7, 8, 9) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
@@ -346,6 +382,10 @@ def run(root, days, now_ns, apply):
             summary['sessions_skipped'].append({'session': directory.name, 'reason': str(exc)})
     if manifest_path.read_text() != manifest_text:
         raise ValueError('collector manifest changed during planning; retry next run')
+    # Mempool files span multiple immutable index segments. Keep every bucket
+    # that can contain even one retained event, including the boundary bucket.
+    mempool_boundaries = {sid: sessions[sid].event(sessions[sid].location(plan['first_sequence']))[0]
+                         for sid, plan in plans.items() if not plan.get('expired')}
     if apply:
         for sid, plan in plans.items():
             atomic_json(sessions[sid].directory / 'retention.json', plan)
@@ -389,6 +429,16 @@ def run(root, days, now_ns, apply):
             if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or bucket_time(bucket.name) + 300 > cutoff // SECOND:
                 continue
             for entry in os.scandir(bucket):
+                mempool = MEMPOOL.fullmatch(entry.name)
+                if mempool:
+                    sid = int(mempool[1])
+                    plan = plans.get(sid)
+                    if not plan:
+                        continue
+                    end = (bucket_time(bucket.name) + sessions[sid].meta['saveInterval_s']) * SECOND
+                    if end <= cutoff and (plan.get('expired') or end <= mempool_boundaries[sid]):
+                        remove(Path(entry.path))
+                    continue
                 match = DATA.fullmatch(entry.name)
                 if not match:
                     continue
