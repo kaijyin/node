@@ -21,6 +21,7 @@ SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
+ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
 NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
@@ -189,7 +190,7 @@ class Session:
         if verify and crc(data) != checksum:
             raise ValueError('payload CRC mismatch: ' + str(path))
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in (2, 3, 4, 5, 6, 7, 8, 9) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in (2, 3, 4, 5, 6, 7, 8, 9, 10) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
@@ -527,9 +528,47 @@ def prune_auxiliary(root, cutoff, remove, summary):
                     remove(path)
 
 
+def archive_roots(active_path, data_root):
+    """Find the configured archive and versioned siblings in the mounted data root.
+
+    Host-absolute aliases are not necessarily resolvable inside Docker. Rebase
+    only a recognized archive basename onto its real, non-symlink sibling; the
+    manifest and session checks still apply before any files can be removed.
+    """
+    data_root = data_root.resolve(strict=True)
+    roots = set()
+    rebased = None
+    if active_path.is_symlink() and not active_path.exists():
+        target = Path(os.readlink(active_path))
+        candidate = data_root / target.name
+        if (not target.is_absolute() or active_path.parent.resolve() != data_root or
+                not ARCHIVE_ROOT.fullmatch(target.name) or candidate.is_symlink() or
+                not candidate.is_dir()):
+            raise ValueError('unresolvable market archive alias: ' + str(active_path))
+        roots.add(candidate.resolve(strict=True))
+        rebased = {'alias': str(active_path), 'target': str(target), 'resolved': str(candidate)}
+    elif active_path.exists():
+        roots.add(active_path.resolve(strict=True))
+    for candidate in data_root.iterdir():
+        if not ARCHIVE_ROOT.fullmatch(candidate.name):
+            continue
+        if candidate.is_symlink() or not candidate.is_dir():
+            raise ValueError('invalid versioned archive directory: ' + str(candidate))
+        roots.add(candidate.resolve(strict=True))
+    for root in sorted(roots):
+        manifest = read_json(root / 'manifest.json')
+        if manifest.get('journal_layout') != 'time-bucket-v3':
+            raise ValueError('unsupported market-data root: ' + str(root))
+    return sorted(roots), rebased
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', required=True, type=Path)
+    parser.add_argument('--all-versions', action='store_true',
+                        help='Also prune versioned archives under --data-root')
+    parser.add_argument('--data-root', type=Path,
+                        help='Mounted node data directory (defaults to --root parent)')
     parser.add_argument('--days', type=int, default=7)
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--now-ns', type=int, help='Fixed time for reproducible offline tests/plans')
@@ -543,11 +582,41 @@ def main():
         except BlockingIOError:
             print(json.dumps({'skipped': 'another market-data cleanup is running'}))
             return
-        summary, plans = run(args.root, args.days, args.now_ns or time.time_ns(), args.apply)
+        now_ns = args.now_ns or time.time_ns()
+        if not args.all_versions:
+            summary, plans = run(args.root, args.days, now_ns, args.apply)
+            if args.plan_output:
+                atomic_json(args.plan_output, {'summary': summary, 'plans': plans})
+            print(json.dumps(summary, sort_keys=True), flush=True)
+            if summary['sessions_skipped'] or summary['failures']:
+                sys.exit(1)
+            return
+        roots, rebased = archive_roots(args.root, args.data_root or args.root.parent)
+        print(json.dumps({'event': 'market_archive_cleanup_started',
+                          'roots': [str(root) for root in roots], 'rebased_alias': rebased,
+                          'retention_days': args.days, 'apply': args.apply}), flush=True)
+        results, failures = [], []
+        for root in roots:
+            try:
+                summary, plans = run(root, args.days, now_ns, args.apply)
+                results.append({'summary': summary, 'plans': plans})
+                print(json.dumps(summary, sort_keys=True), flush=True)
+                if summary['sessions_skipped'] or summary['failures']:
+                    failures.append({'root': str(root), 'reason': 'archive validation failed'})
+            except (OSError, ValueError, KeyError, struct.error) as exc:
+                failure = {'root': str(root), 'reason': str(exc)}
+                failures.append(failure)
+                print(json.dumps(failure), file=sys.stderr, flush=True)
+        summary = {'event': 'market_archive_cleanup_completed', 'archive_roots': len(roots),
+                   'apply': args.apply, 'retention_days': args.days, 'failures': failures,
+                   'files': sum(r['summary']['files'] for r in results),
+                   'allocated_bytes': sum(r['summary']['allocated_bytes'] for r in results),
+                   'logical_bytes': sum(r['summary']['logical_bytes'] for r in results)}
         if args.plan_output:
-            atomic_json(args.plan_output, {'summary': summary, 'plans': plans})
+            atomic_json(args.plan_output, {'summary': summary, 'archives': results,
+                                          'rebased_alias': rebased})
         print(json.dumps(summary, sort_keys=True), flush=True)
-        if summary['sessions_skipped'] or summary['failures']:
+        if failures:
             sys.exit(1)
 
 

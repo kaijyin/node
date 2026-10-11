@@ -115,6 +115,23 @@ Hunter 的 alpha1、alpha2 和
 
 节点会将数据写入 `~/hl/data`。在默认配置下，网络每天会产生约 100 GB 日志，因此建议归档或删除旧文件。
 
+### 定时清理
+
+`pruner` 每 5 分钟运行一次。行情归档默认保留最近 7 天，覆盖配置的
+`MARKET_DATA_PATH` 以及数据目录下的 `market-data-v<版本>-<UTC时间>` 目录。
+宿主机绝对软链接在容器内不可访问时，程序会解析到挂载目录中的同名归档，
+并在日志中记录映射；无法解析或归档校验失败会报错。
+清理保留窗口起点所需的 L4、仓位快照和索引，不按文件修改时间直接删除行情。
+节点原始 mempool 仍独立保留 12 小时，其他节点数据的保留参数不受影响。
+
+先查看清理计划（省略 `--apply` 不会删除数据）：
+
+```bash
+docker compose exec pruner python3 /home/hluser/scripts/prune_market_data.py \
+  --root /home/hluser/hl/data/market-data --data-root /home/hluser/hl/data \
+  --all-versions --days 7 --plan-output /tmp/market-retention-plan.json
+```
+
 ### Live ABCI peer 记录
 
 Compose 中的 `peer-guard` sidecar 会运行 `peer_guard.py record`，读取 node

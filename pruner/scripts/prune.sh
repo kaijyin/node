@@ -156,13 +156,14 @@ fi
 # apparently empty live directory can race that open. Empty directories are
 # harmless and are removed naturally when the entire data root is replaced.
 
-if [ -d "$MARKET_DATA_PATH" ]; then
-    log "Market archive cleanup: retaining ${MARKET_DATA_RETENTION_DAYS} days plus checkpoint dependencies"
-    if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
-        --root "$MARKET_DATA_PATH" --days "$MARKET_DATA_RETENTION_DAYS" --apply; then
-        log "Market archive cleanup failed"
-        failed_files=$((failed_files + 1))
-    fi
+log "Market archive cleanup: retaining ${MARKET_DATA_RETENTION_DAYS} days across all versions plus checkpoint dependencies"
+# Discover versions even when the active alias uses a host-absolute path that
+# is unavailable inside this container. Never silently skip a broken alias.
+if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
+    --root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions \
+    --days "$MARKET_DATA_RETENTION_DAYS" --apply; then
+    log "Market archive cleanup failed"
+    failed_files=$((failed_files + 1))
 fi
 
 log "Cleanup run completed: ${deleted_source_files} expired live files deleted, ${deleted_source_bytes} source bytes deleted, ${failed_files} failures"
