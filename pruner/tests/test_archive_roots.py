@@ -141,7 +141,7 @@ class ArchiveSchemaTests(unittest.TestCase):
         else:
             os.environ['ARCHIVE_CRC32C_LIBRARY'] = cls.previous_library
 
-    def test_v10_frame_identity_and_checksum_and_future_version_rejection(self):
+    def test_v11_frame_identity_and_checksum_and_future_version_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             directory = root / '.sessions/42'
@@ -152,7 +152,7 @@ class ArchiveSchemaTests(unittest.TestCase):
             session = pruner.Session(root, directory)
             path = root / 'BTC/19700101T000500Z/binance_bbo.42.1.hmd'
             path.parent.mkdir(parents=True)
-            for version in (5, 9, 10, 11):
+            for version in (5, 9, 10, 11, 12):
                 with self.subTest(version=version):
                     data = struct.pack('<IQQQqqqI', version, 42, 1, 1, 100, 101, 102, 3) + b'BTC\x01'
                     wire = (struct.pack('<QII', pruner.FILE_MAGIC, 1, 1) +
@@ -160,7 +160,7 @@ class ArchiveSchemaTests(unittest.TestCase):
                     path.write_bytes(wire)
                     loc = dict(sequence=1, bucket=300, offset=16, size=len(data), coin=0,
                                kind=1, periodic=False, segment=1)
-                    if version == 11:
+                    if version == 12:
                         with self.assertRaisesRegex(ValueError, 'invalid event identity'):
                             session.event(loc, verify=True)
                     else:
@@ -168,6 +168,73 @@ class ArchiveSchemaTests(unittest.TestCase):
                         path.write_bytes(wire[:-1] + b'\x02')
                         with self.assertRaisesRegex(ValueError, 'payload CRC mismatch'):
                             session.event(loc, verify=True)
+
+    def test_v11_retention_preserves_mark_at_checkpoint_and_removes_older_mark(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            directory = root / '.sessions/42'
+            (directory / 'index').mkdir(parents=True)
+            (root / 'manifest.json').write_text(json.dumps(dict(
+                schema_version=11, journal_layout='time-bucket-v3', shards=[dict(session_id=42)])))
+            (directory / 'session.json').write_text(json.dumps(dict(
+                layout='time-bucket-v3', session_id=42, coins=['BTC'], saveInterval_s=300,
+                mark_px_enabled=True)))
+            (directory / 'commit.json').write_text(json.dumps(dict(
+                session_id=42, last_segment=3, sequence=5)))
+            session = pruner.Session(root, directory)
+
+            def event(sequence, seconds, kind, segment, periodic=False):
+                bucket = seconds // 300 * 300
+                tag = {1: 1, 4: 0, 6: 2, 8: 7}[kind]
+                stamp = seconds * pruner.SECOND
+                data = struct.pack('<IQQQqqqI', 11, 42, sequence, 1,
+                                   stamp, stamp, stamp, 3) + b'BTC' + bytes([tag])
+                if kind == 8:
+                    data += struct.pack('<qqQBB', 10000000000, stamp, sequence, 0, 0)
+                loc = dict(sequence=sequence, bucket=bucket, offset=16, size=len(data),
+                           coin=0, kind=kind, periodic=periodic, segment=segment)
+                path = session.path(loc)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                encoded_size = len(data) | (0x80000000 if periodic else 0)
+                path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
+                                 struct.pack('<IIQQ', encoded_size, pruner.crc(data), sequence, 42) + data)
+                return loc
+
+            old_mark = event(1, 100, 8, 1)
+            checkpoint_mark = event(2, 400, 8, 2)
+            boundary = event(3, 600, 1, 2)
+            new_mark = event(4, 900, 8, 3)
+            final = event(5, 1000, 1, 3)
+            for segment, rows in ((1, [old_mark]), (2, [checkpoint_mark, boundary]), (3, [new_mark, final])):
+                header = struct.pack('<QIIQ', pruner.INDEX_MAGIC, 2, 0, rows[0]['sequence'])
+                wire = header + struct.pack('<II', pruner.crc(header), 0)
+                for loc in rows:
+                    record = (struct.pack('<QQQIHHHH', loc['sequence'], loc['bucket'],
+                                         loc['offset'], loc['size'], 0, loc['kind'], 0, 1) +
+                              b'\x00' + segment.to_bytes(7, 'little'))
+                    wire += record + struct.pack('<I', pruner.crc(record))
+                footer = struct.pack('<QQQ', pruner.FOOTER_MAGIC, rows[-1]['sequence'], len(wire))
+                wire += footer + struct.pack('<II', pruner.crc(footer), 0)
+                session.index_path(segment).write_bytes(wire)
+            older_book = event(3, 600, 4, 2, True)
+            older_positions = event(3, 600, 6, 2, True)
+            latest_book = event(5, 1000, 4, 3, True)
+            latest_positions = event(5, 1000, 6, 3, True)
+            (directory / 'latest_snapshot.json').write_text(json.dumps(dict(
+                session_id=42, cutoff_sequence=5, locations=[latest_book],
+                positions=[latest_positions], context=[new_mark])))
+            summary, _ = pruner.run(root, 1, (86400 + 700) * pruner.SECOND, True)
+            self.assertEqual(summary['sessions_skipped'], [])
+            self.assertEqual(summary['sessions_pruned'], 1)
+            retained = json.loads((directory / 'retention.json').read_text())
+            self.assertEqual(retained['checkpoint']['context'], [checkpoint_mark])
+            self.assertEqual(retained['checkpoint']['locations'], [older_book])
+            self.assertEqual(retained['checkpoint']['positions'], [older_positions])
+            self.assertFalse(session.path(old_mark).exists())
+            self.assertTrue(session.path(checkpoint_mark).exists())
+            self.assertTrue(session.path(new_mark).exists())
+            reopened = pruner.Session(root, directory)
+            self.assertEqual(reopened.event(checkpoint_mark, verify=True)[0], 400 * pruner.SECOND)
 
 
 if __name__ == '__main__':

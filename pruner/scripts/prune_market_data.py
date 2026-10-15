@@ -19,10 +19,10 @@ from urllib.parse import quote
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
-DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume|mark_px)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst']
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
@@ -190,7 +190,7 @@ class Session:
         if verify and crc(data) != checksum:
             raise ValueError('payload CRC mismatch: ' + str(path))
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in (2, 3, 4, 5, 6, 7, 8, 9, 10) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
@@ -261,10 +261,10 @@ class Session:
             targets.add(key)
             if loc['sequence'] <= sequence:
                 context[key] = loc
-        # Feed/volume records are sparse. Locate them through their small
+        # Feed/volume/mark records are sparse. Locate them through their small
         # category files instead of scanning millions of L4 index records.
         for coin, name in enumerate(self.coins):
-            wanted = {key for key in targets if key[0] == coin and key[1] in (3, 5) and key not in context}
+            wanted = {key for key in targets if key[0] == coin and key[1] in (3, 5, 8) and key not in context}
             if not wanted:
                 continue
             found = {}
@@ -273,7 +273,7 @@ class Session:
                     continue
                 for entry in os.scandir(bucket):
                     match = DATA.fullmatch(entry.name)
-                    if not match or match[2] != str(self.id) or match[1] not in ('feed', 'volume') or match[3] or match[6]:
+                    if not match or match[2] != str(self.id) or match[1] not in ('feed', 'volume', 'mark_px') or match[3] or match[6]:
                         continue
                     path = Path(entry.path)
                     if path.is_symlink():
@@ -286,7 +286,7 @@ class Session:
                         if seq > sequence:
                             break
                         loc = dict(sequence=seq, bucket=bucket_time(bucket.name), offset=offset, size=size,
-                                   coin=coin, kind=3 if match[1] == 'feed' else 5, periodic=False, segment=int(match[4]))
+                                   coin=coin, kind={'feed': 3, 'volume': 5, 'mark_px': 8}[match[1]], periodic=False, segment=int(match[4]))
                         _, key = self.event(loc)
                         if key in wanted and (key not in found or found[key]['sequence'] < seq):
                             found[key] = loc
@@ -306,7 +306,7 @@ class Session:
                     block = source.read((last - begin + 1) * 48)
                     for offset in range(len(block) - 48, -1, -48):
                         loc = self.unpack(block[offset:offset + 48])
-                        if loc['kind'] not in (1, 3, 5):
+                        if loc['kind'] not in (1, 3, 5, 8):
                             continue
                         _, key = self.event(loc)
                         if key in targets and key not in context:
