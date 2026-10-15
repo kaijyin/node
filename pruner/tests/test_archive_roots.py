@@ -170,6 +170,12 @@ class ArchiveSchemaTests(unittest.TestCase):
                             session.event(loc, verify=True)
 
     def test_v11_retention_preserves_mark_at_checkpoint_and_removes_older_mark(self):
+        self.check_v11_retention(False)
+
+    def test_compressed_v11_retention_preserves_checkpoints(self):
+        self.check_v11_retention(True)
+
+    def check_v11_retention(self, compressed):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             directory = root / '.sessions/42'
@@ -196,8 +202,12 @@ class ArchiveSchemaTests(unittest.TestCase):
                 path = session.path(loc)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 encoded_size = len(data) | (0x80000000 if periodic else 0)
-                path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
-                                 struct.pack('<IIQQ', encoded_size, pruner.crc(data), sequence, 42) + data)
+                wire = (struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
+                        struct.pack('<IIQQ', encoded_size, pruner.crc(data), sequence, 42) + data)
+                if compressed and kind in (0, 1, 2, 4):
+                    from test_archive_codec import encode
+                    wire = encode(wire)
+                path.write_bytes(wire)
                 return loc
 
             old_mark = event(1, 100, 8, 1)

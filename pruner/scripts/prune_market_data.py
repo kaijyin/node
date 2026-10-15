@@ -16,6 +16,9 @@ import struct
 import sys
 import time
 from urllib.parse import quote
+from collections import OrderedDict
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from archive_codec import ArchiveFile
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
@@ -28,6 +31,7 @@ INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
 _crc_lib = None
 _zstd_lib = None
+_archive_readers = OrderedDict()
 
 
 def mempool_frame(data):
@@ -76,6 +80,15 @@ def bucket_time(name):
 
 
 def read_at(path, at, size):
+    if path.suffix in ('.hmd', '.snapshot'):
+        # The maintenance lock excludes atomic migration during this run.
+        reader = _archive_readers.pop(str(path), None)
+        if reader is None:
+            reader = ArchiveFile(path)
+        _archive_readers[str(path)] = reader
+        while len(_archive_readers) > 32:
+            _archive_readers.popitem(last=False)[1].close()
+        return reader.read_at(at, size)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         data = os.pread(fd, size, at)
@@ -355,6 +368,86 @@ def atomic_json(path, value):
 
 def run(root, days, now_ns, apply):
     root = root.resolve(strict=True)
+    # The file lives on the shared bind mount, so host migration and container
+    # retention coordinate on the same inode rather than separate /tmp locks.
+    fd = os.open(root / '.archive-maintenance.lock', os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, 'rb') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Do not hold up the cron entrypoint: raw node stream cleanup must
+            # continue on subsequent runs while a long archive migration runs.
+            return {'root': str(root), 'apply': apply, 'retention_days': days,
+                    'deferred': 'archive maintenance running', 'sessions_pruned': 0,
+                    'sessions_expired': 0, 'sessions_skipped': [], 'files': 0,
+                    'allocated_bytes': 0, 'logical_bytes': 0, 'failures': []}, {}
+        try:
+            return run_locked(root, days, now_ns, apply)
+        finally:
+            for reader in _archive_readers.values():
+                reader.close()
+            _archive_readers.clear()
+
+
+def native_replay_cutoff(root, cutoff):
+    """Retain a complete native price seed plus the ordinary book checkpoint
+    and updates leading from it. No node directory or wall-clock mtime is used.
+    """
+    paths = sorted((root / 'replica/markPx').glob('*/__native_state__.jsonl.zst'), reverse=True)
+    for path in paths:
+        if path.is_symlink() or path.parent.is_symlink() or not BUCKET.fullmatch(path.parent.name):
+            continue
+        # Fresh state projections normally follow completion by <=15 seconds.
+        # Avoid decompressing the next seven days to find an older anchor.
+        if bucket_time(path.parent.name) > cutoff // SECOND + 900:
+            continue
+        data = path.read_bytes()
+        if len(data) > 64*1024*1024:
+            raise ValueError('oversized native price checkpoint archive')
+        lib = ctypes.CDLL('libzstd.so.1')
+        lib.ZSTD_findFrameCompressedSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.ZSTD_findFrameCompressedSize.restype = ctypes.c_size_t
+        lib.ZSTD_getFrameContentSize.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.ZSTD_getFrameContentSize.restype = ctypes.c_ulonglong
+        lib.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+        lib.ZSTD_decompress.restype = ctypes.c_size_t
+        lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+        lib.ZSTD_isError.restype = ctypes.c_uint
+        at, eligible, partial = 0, [], b''
+        while at < len(data):
+            rest = data[at:]
+            size = lib.ZSTD_findFrameCompressedSize(rest, len(rest))
+            plain = lib.ZSTD_getFrameContentSize(rest, len(rest))
+            if lib.ZSTD_isError(size) or not size or plain > 64*1024*1024:
+                raise ValueError('invalid native price checkpoint frame')
+            out = ctypes.create_string_buffer(plain)
+            count = lib.ZSTD_decompress(out, plain, rest, size)
+            if lib.ZSTD_isError(count) or count != plain:
+                raise ValueError('corrupt native price checkpoint frame')
+            lines = (partial + out.raw).split(b'\n')
+            partial = lines.pop()
+            for line in lines:
+                row = json.loads(line)['data']['replay']
+                if row['schema'] != 1 or row['kind'] != 'state':
+                    raise ValueError('unsupported native price checkpoint schema')
+                ctx = row['state']['ctx']
+                # Floor to the UTC second: retaining slightly more is safe;
+                # rounding nanoseconds up could delete the initial book cut.
+                t = dt.datetime.strptime(ctx['time'][:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=dt.timezone.utc)
+                ns = int(t.timestamp()) * SECOND
+                if ns <= cutoff:
+                    eligible.append((ns, ctx['height']))
+            at += size
+        if partial:
+            raise ValueError('incomplete native price checkpoint record')
+        if eligible:
+            ns, height = max(eligible)
+            return min(cutoff, ns), {'path': str(path.relative_to(root)), 'height': height, 'time_ns': ns}
+    return cutoff, None
+
+
+def run_locked(root, days, now_ns, apply):
+    root = root.resolve(strict=True)
     manifest_path = root / 'manifest.json'
     manifest_text = manifest_path.read_text()
     manifest = json.loads(manifest_text)
@@ -362,10 +455,13 @@ def run(root, days, now_ns, apply):
         raise ValueError('unsupported market-data root')
     active = {s['session_id'] for s in manifest['shards']}
     cutoff = now_ns - days * 86400 * SECOND
+    requested_cutoff = cutoff
+    cutoff, native_seed = native_replay_cutoff(root, cutoff)
     summary = {'root': str(root), 'apply': apply, 'retention_days': days,
                'cutoff_utc': dt.datetime.fromtimestamp(cutoff / SECOND, dt.timezone.utc).isoformat(),
                'sessions_pruned': 0, 'sessions_expired': 0, 'sessions_skipped': [],
-               'files': 0, 'allocated_bytes': 0, 'logical_bytes': 0, 'failures': []}
+               'files': 0, 'allocated_bytes': 0, 'logical_bytes': 0, 'failures': [],
+               'requested_cutoff_ns': requested_cutoff, 'native_mark_seed': native_seed}
     plans, sessions, coins = {}, {}, set()
     for directory in (root / '.sessions').iterdir():
         if directory.is_symlink() or not directory.is_dir() or not directory.name.isdigit():
