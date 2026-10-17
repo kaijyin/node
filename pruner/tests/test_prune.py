@@ -32,8 +32,8 @@ class MempoolRetentionTests(unittest.TestCase):
                               text=True, capture_output=True, timeout=10)
 
     def test_default_keeps_recent_and_active_hour_and_removes_expired_file(self):
-        expired = self.file("mempool_txs/hourly/20261008/15", 722)
-        recent = self.file("mempool_txs/hourly/20261009/2", 719)
+        expired = self.file("mempool_txs/hourly/20261008/15", 122)
+        recent = self.file("mempool_txs/hourly/20261009/2", 119)
         active = self.file("mempool_txs/hourly/20261009/4", 0)
         result = self.run_pruner()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -41,12 +41,12 @@ class MempoolRetentionTests(unittest.TestCase):
         self.assertTrue(expired.parent.is_dir())
         self.assertTrue(recent.exists())
         self.assertTrue(active.exists())
-        self.assertIn("mempool_txs=720", result.stdout)
+        self.assertIn("mempool_txs=120", result.stdout)
 
     def test_mempool_is_independent_of_other_stream_and_legacy_retention(self):
-        mempool = self.file("mempool_txs/hourly/20261009/1", 180)
-        stream = self.file("node_fills_streaming/hourly/20261009/1", 180)
-        result = self.run_pruner(NODE_STREAMING_RETENTION_MINUTES="120",
+        mempool = self.file("mempool_txs/hourly/20261009/1", 90)
+        stream = self.file("node_fills_streaming/hourly/20261009/1", 90)
+        result = self.run_pruner(NODE_STREAMING_RETENTION_MINUTES="60",
                                  NODE_RETENTION_MINUTES="60")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(mempool.exists())

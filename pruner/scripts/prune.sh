@@ -12,7 +12,7 @@ BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENT
 REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
 ABCI_RETENTION_MINUTES="${NODE_ABCI_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-120}}"
 STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-120}"
-MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-720}"
+MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-120}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
 
@@ -100,7 +100,7 @@ prune_stream "node_twap_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
 prune_stream "node_order_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
 prune_stream "node_raw_book_diffs_streaming" "$STREAMING_RETENTION_MINUTES"
 # Hourly mempool files expire by their last write, preserving the active file
-# and any boundary-hour file that still contains data from the last 12 hours.
+# and any boundary-hour file that still contains data within the retention window.
 prune_stream "mempool_txs" "$MEMPOOL_RETENTION_MINUTES"
 
 # actions-and-responses creates immutable replica shards. These are also
