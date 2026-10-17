@@ -569,7 +569,7 @@ def run_locked(root, days, now_ns, apply):
 
 def prune_auxiliary(root, cutoff, remove, summary):
     limit = cutoff // SECOND
-    for name in ('markPx', 'replicaActions'):
+    for name in ('markPx', 'markPx_computed', 'replicaActions'):
         channel = root / 'replica' / name
         if channel.is_symlink() or not channel.is_dir():
             continue
