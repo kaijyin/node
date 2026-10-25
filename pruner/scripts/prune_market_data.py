@@ -79,16 +79,20 @@ def bucket_time(name):
     return int(dt.datetime.strptime(name, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc).timestamp())
 
 
+def archive_reader(path):
+    reader = _archive_readers.pop(str(path), None)
+    if reader is None:
+        reader = ArchiveFile(path)
+    _archive_readers[str(path)] = reader
+    while len(_archive_readers) > 32:
+        _archive_readers.popitem(last=False)[1].close()
+    return reader
+
+
 def read_at(path, at, size):
-    if path.suffix in ('.hmd', '.snapshot'):
+    if path.suffix in ('.hmd', '.snapshot', '.idx', '.jsonl'):
         # The maintenance lock excludes atomic migration during this run.
-        reader = _archive_readers.pop(str(path), None)
-        if reader is None:
-            reader = ArchiveFile(path)
-        _archive_readers[str(path)] = reader
-        while len(_archive_readers) > 32:
-            _archive_readers.popitem(last=False)[1].close()
-        return reader.read_at(at, size)
+        return archive_reader(path).read_at(at, size)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         data = os.pread(fd, size, at)
@@ -120,7 +124,7 @@ class Session:
         if segment not in self.bounds_cache:
             path = self.index_path(segment)
             head = read_at(path, 0, 32)
-            size = path.stat().st_size
+            size = archive_reader(path).size
             tail = read_at(path, size - 32, 32)
             magic, version, kind, first = struct.unpack_from('<QIIQ', head)
             footer_magic, last, end = struct.unpack_from('<QQQ', tail)
@@ -312,7 +316,7 @@ class Session:
                 break
             first, last, _ = self.bounds(index)
             last = min(last, sequence)
-            with self.index_path(index).open('rb') as source:
+            with ArchiveFile(self.index_path(index)) as source:
                 while last >= first and not targets <= context.keys():
                     begin = max(first, last - 2047)
                     source.seek(32 + (begin - first) * 48)
@@ -601,7 +605,8 @@ def prune_auxiliary(root, cutoff, remove, summary):
                     # Publication is atomic; an incomplete/corrupt baseline
                     # protects that address's history rather than deleting it.
                     try:
-                        value = json.loads(path.read_text())
+                        with ArchiveFile(path) as source:
+                            value = json.loads(source.read())
                         if (not isinstance(value, dict) or value.get('schema_version') != 1 or
                                 value.get('channel') != 'monitorSnapshot' or
                                 value.get('monitor_address', '').lower() != address.lower() or

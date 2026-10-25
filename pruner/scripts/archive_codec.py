@@ -1,6 +1,6 @@
-"""Read raw HMD or independent Zstd frames with a standard seekable footer.
+"""Read raw archives or independent Zstd frames with a standard seekable footer.
 
-Offsets always refer to the original uncompressed HMD stream. The bounded
+Offsets always refer to the original uncompressed stream (HMD, index or JSON). The bounded
 block cache avoids decompressing a whole snapshot for a small metadata read.
 """
 import bisect
@@ -40,7 +40,7 @@ class ArchiveFile:
         self.data = b''
         try:
             self.size = os.fstat(self.fd).st_size
-            self.compressed = self._physical(0, 4) == b'\x28\xb5\x2f\xfd'
+            self.compressed = self.size >= 4 and self._physical(0, 4) == b'\x28\xb5\x2f\xfd'
             if not self.compressed:
                 return
             if self.size < 26:
@@ -114,6 +114,21 @@ class ArchiveFile:
         self.position += len(result)
         return result
 
+    def lines(self, chunk_size=64 * 1024):
+        """Stream original lines without decoding the entire JSON archive."""
+        pending = []
+        while block := self.read(chunk_size):
+            parts = block.split(b'\n')
+            if len(parts) == 1:
+                pending.append(block)
+                continue
+            yield b''.join(pending) + parts[0] + b'\n'
+            pending = [parts[-1]] if parts[-1] else []
+            for part in parts[1:-1]:
+                yield part + b'\n'
+        if pending:
+            yield b''.join(pending)
+
     def seek(self, offset, whence=io.SEEK_SET):
         base = 0 if whence == io.SEEK_SET else self.position if whence == io.SEEK_CUR else self.size if whence == io.SEEK_END else None
         if base is None or base + offset < 0:
@@ -134,3 +149,24 @@ class ArchiveFile:
 
     def __exit__(self, *_):
         self.close()
+
+
+if __name__ == '__main__':
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description='Stream original bytes from a raw or seekable-Zstd archive')
+    parser.add_argument('path', type=Path)
+    parser.add_argument('--offset', type=int, default=0)
+    parser.add_argument('--size', type=int)
+    args = parser.parse_args()
+    with ArchiveFile(args.path) as source:
+        if args.offset < 0 or args.offset > source.size or (args.size is not None and args.size < 0):
+            parser.error('invalid logical offset or size')
+        remaining = source.size - args.offset if args.size is None else args.size
+        if remaining > source.size - args.offset:
+            parser.error('requested range exceeds logical file size')
+        source.seek(args.offset)
+        while remaining:
+            data = source.read(min(1024 * 1024, remaining))
+            sys.stdout.buffer.write(data)
+            remaining -= len(data)
