@@ -21,6 +21,10 @@ peer_guard decides the action from P50:
   165ms < P50 <= 30000ms   switch peer and check the replacement
   P50 > 30000ms            run a full fresh deployment, warm up, and recheck
 
+After a complete stable minute, missing/stale raw mempool bundles also rotate
+the peer, including root peers (default receipt timeout: 30 seconds). Catch-up
+defers this check. This failure never triggers a fresh deployment.
+
 Without --switch, the check starts asynchronously. Follow it with:
   journalctl --user -fu hyperliquid-peer-guard.service
 

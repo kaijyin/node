@@ -22,10 +22,10 @@ from archive_codec import ArchiveFile
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
-DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume|mark_px)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume|mark_px|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd']
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
@@ -206,11 +206,22 @@ class Session:
         data = read_at(path, loc['offset'] + 24, size if verify else min(size, 512))
         if verify and crc(data) != checksum:
             raise ValueError('payload CRC mismatch: ' + str(path))
+        if kind == 9:
+            if len(data) < 16 or loc['periodic']:
+                raise ValueError('invalid binary mempool header')
+            prepared_magic, prepared_version, event_size = struct.unpack_from('<QII', data)
+            if prepared_magic != 0x31434552434D4848 or prepared_version != 1 or not 57 <= event_size <= size - 16:
+                raise ValueError('invalid binary mempool envelope')
+            data = data[16:16 + event_size]
+        if len(data) < 57:
+            raise ValueError('truncated event header')
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
         if version not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
-        if data[56:56 + length].decode() != self.coins[loc['coin']]:
+        if length > len(data) - 57 or data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
+        if kind == 9 and data[56 + length] not in (5, 6):
+            raise ValueError('invalid binary mempool event category')
         feed = data[57 + length] if loc['kind'] == 3 else None
         return published, (loc['coin'], loc['kind'], feed)
 

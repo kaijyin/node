@@ -6,7 +6,9 @@ subsequent fast block. Only a fresh node deployment receives five minutes of
 free catch-up. Every normal check reads the latest complete, unfiltered minute
 directly from node_fast_block_times. Each observation also records all blocks
 since the previous check, normally fifteen minutes, including apply latency.
-Configured root peers are retained for latency decisions. A node whose local
+Configured root peers are retained for latency decisions. Once blocks are
+stable, missing/stale raw mempool receipts rotate any peer, including roots.
+A node whose local
 consensus state is at least twelve minutes behind is freshly deployed regardless
 of the peer, including when block output has stopped.
 """
@@ -201,6 +203,7 @@ class GuardConfig:
     consensus_state_path: Optional[Path] = None
     max_consensus_lag_seconds: float = 720.0
     fresh_deploy_cooldown_seconds: float = 900.0
+    mempool_stale_seconds: float = 30.0
 
     def __post_init__(self) -> None:
         if self.accept_mean_ms is not None and (
@@ -222,6 +225,8 @@ class GuardConfig:
             or self.fresh_deploy_cooldown_seconds <= 0
         ):
             raise GuardError("fresh-deploy cooldown must be positive and finite")
+        if not math.isfinite(self.mempool_stale_seconds) or self.mempool_stale_seconds <= 0:
+            raise GuardError("mempool freshness threshold must be positive and finite")
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
@@ -284,6 +289,7 @@ class GuardConfig:
             fresh_deploy_cooldown_seconds=env_float(
                 "HL_PEER_GUARD_FRESH_DEPLOY_COOLDOWN_SECONDS", 900.0
             ),
+            mempool_stale_seconds=env_float("HL_PEER_GUARD_MEMPOOL_STALE_SECONDS", 30.0),
         )
 
 
@@ -932,6 +938,9 @@ class SummaryJournal:
                 "gossip_config": str(self.config.gossip_config),
                 "root_peer_ips": sorted(self.config.root_peer_ips),
                 "root_peer_mode": "measure_and_keep",
+                "mempool_stale_seconds": self.config.mempool_stale_seconds,
+                "mempool_failure_applies_to_root_peers": True,
+                "mempool_source": str(self.config.data_dir / "mempool_txs" / "hourly"),
                 "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
                 "warmup_only_after_fresh_deploy": True,
@@ -1078,6 +1087,50 @@ class NodeNetwork:
         return True
 
 
+def latest_mempool_receipt(data_dir: Path, now_ns: int) -> Optional[Dict[str, Any]]:
+    """Read bounded hourly tails; mtime/touch and partial writes are not receipts.
+
+    The node writes [local_receive_time, {tx_hash, signed_actions}] JSONL.
+    Check the current and two preceding UTC hours, including midnight rollover.
+    The raw full-market stream avoids confusing a quiet coin with a dead peer.
+    """
+    root = data_dir / "mempool_txs" / "hourly"
+    for hours_ago in range(3):
+        hour = datetime.fromtimestamp(now_ns // NS_PER_SECOND - hours_ago * 3600, timezone.utc)
+        path = root / hour.strftime("%Y%m%d") / str(hour.hour)
+        try:
+            with path.open("rb") as source:
+                end = source.seek(0, os.SEEK_END)
+                start = max(0, end - 8 * 1024 * 1024)
+                source.seek(start)
+                tail = source.read(end - start)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            # Permissions/disk failures are not evidence against this peer.
+            raise GuardError(f"cannot read raw mempool receipts {path}: {exc}") from exc
+        lines = tail.split(b"\n")
+        # Last element may be a partial record; first may start mid-record.
+        for line in reversed(lines[1 if start else 0:-1]):
+            try:
+                row = json.loads(line)
+                if (not isinstance(row, list) or len(row) != 2
+                    or not isinstance(row[0], str) or not isinstance(row[1], dict)
+                    or not isinstance(row[1].get("tx_hash"), str) or not row[1]["tx_hash"]
+                    or not isinstance(row[1].get("signed_actions"), list)
+                    or not row[1]["signed_actions"]):
+                    continue
+                received_ns = parse_utc_ns(row[0])
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if received_ns > now_ns + 2 * NS_PER_SECOND:
+                raise GuardError(f"raw mempool receipt is in the future: {path}")
+            return {"path": str(path), "received_at": row[0], "received_at_ns": received_ns}
+        if start and len(lines) < 3:
+            raise GuardError(f"no complete raw mempool record within bounded tail: {path}")
+    return None
+
+
 class PeerGuard:
     def __init__(self, config: GuardConfig) -> None:
         self.config = config
@@ -1085,6 +1138,43 @@ class PeerGuard:
         self.session_dir = config.data_dir / "node_abci_peer_sessions"
         self.journal = SummaryJournal(config.summary_dir, config)
         self.network = NodeNetwork(config.compose_file)
+
+    def mempool_health(self, context: PeerContext, blocks: Sequence[FastBlock]) -> Dict[str, Any]:
+        now_ns = time.time_ns()
+        window_ns = round(self.config.measurement_seconds * NS_PER_SECOND)
+        gap_ns = round(self.config.max_sample_gap_seconds * NS_PER_SECOND)
+        fresh_ns = round(self.config.sample_freshness_seconds * NS_PER_SECOND)
+        stable = (
+            len(blocks) >= self.config.minimum_samples
+            and blocks[0].begin_ns >= context.session.first_begin_ns
+            and blocks[-1].begin_ns - blocks[0].begin_ns >= window_ns - gap_ns
+            and -2 * NS_PER_SECOND <= now_ns - blocks[-1].begin_ns <= fresh_ns
+            # Do not blame absent pending data while still applying old blocks.
+            and all(0 <= b.ingress_ns <= min(fresh_ns, NS_PER_SECOND) for b in blocks)
+            and all(b.height == a.height + 1 and 0 < b.begin_ns - a.begin_ns <= gap_ns
+                    for a, b in zip(blocks, blocks[1:]))
+        )
+        result: Dict[str, Any] = {
+            "status": "deferred_until_stable", "stable_block_window": stable,
+            "stale_after_seconds": self.config.mempool_stale_seconds,
+            "stable_max_block_lag_seconds": 1.0,
+            "source": str(self.config.data_dir / "mempool_txs" / "hourly"),
+            "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        }
+        if not stable:
+            return result
+        receipt = latest_mempool_receipt(self.config.data_dir, now_ns)
+        result["last_receipt"] = receipt
+        if receipt is None:
+            result["status"] = "missing"
+        else:
+            age = (now_ns - receipt["received_at_ns"]) / NS_PER_SECOND
+            result["age_seconds"] = age
+            current_session = receipt["received_at_ns"] >= context.session.connected_at_ns
+            result["current_session"] = current_session
+            result["status"] = ("healthy" if current_session and age <= self.config.mempool_stale_seconds
+                                else "stale")
+        return result
 
     def consensus_lag(self) -> Optional[Dict[str, Any]]:
         path = self.config.consensus_state_path or (
@@ -1396,12 +1486,19 @@ class PeerGuard:
             action = "keep_peer"
         else:
             action = latency_action
+        mempool = self.mempool_health(context, blocks)
+        mempool_failed = mempool["status"] in {"missing", "stale"}
+        if mempool_failed:
+            # Root retention is only a latency exemption. A stable node with no
+            # actual pending bundles must rotate too, without a fresh deploy.
+            decision, action = "rejected", "switch_peer"
         windows = self.distribution_windows(blocks)
         windows["recent_window"]["node_ingress_ms"] = stats
         record: Dict[str, Any] = {
             "trigger": trigger,
             "decision": decision,
             "action": action,
+            "mempool": mempool,
             "peer_ip": context.peer_ip,
             "session_event_id": context.session.event_id,
             "connected_at": context.session.connected_at,
@@ -1416,7 +1513,7 @@ class PeerGuard:
                 "mode": "measure_and_keep" if is_root_peer else "latency_enforced",
                 "latency_decision": latency_decision,
                 "latency_action": latency_action,
-                "action_overridden": is_root_peer and latency_action != "keep_peer",
+                "action_overridden": is_root_peer and not mempool_failed and latency_action != "keep_peer",
             },
             "thresholds": {
                 "accept_p50_ms": self.config.accept_p50_ms,
@@ -1580,12 +1677,13 @@ class PeerGuard:
             root_policy_text = ""
             if policy.get("is_root_peer"):
                 root_policy_text = (
-                    f", root_peer=keep, latency_action={policy['latency_action']}"
+                    f", root_peer=true, latency_action={policy['latency_action']}"
                 )
             log(
                 f"recorded {context.peer_ip}: p50={p50:.3f}ms, "
                 f"mean={mean:.3f}ms, "
                 f"decision={record['decision']}, action={record['action']}"
+                f", mempool={record.get('mempool', {}).get('status', 'unavailable')}"
                 f"{root_policy_text}"
             )
             interval = record.get("check_interval")
@@ -1611,7 +1709,7 @@ class PeerGuard:
                 trigger = "fresh_redeploy"
                 continue
 
-            if force_switch:
+            if force_switch or record.get("mempool", {}).get("status") in {"missing", "stale"}:
                 minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
             else:
                 disconnected_at = time.time_ns()
@@ -1621,7 +1719,7 @@ class PeerGuard:
                 )
             warmup_required = False
             log(
-                "high-latency peer disconnected; waiting for the node to select "
+                "rejected peer disconnected; waiting for the node to select "
                 f"another peer, then checking {self.config.measurement_seconds:g}s "
                 "without a catch-up delay"
             )
@@ -1671,6 +1769,8 @@ class PeerGuard:
             "gossip_config": str(self.config.gossip_config),
             "root_peer_ips": sorted(self.config.root_peer_ips),
             "root_peer_mode": "measure_and_keep",
+            "mempool_stale_seconds": self.config.mempool_stale_seconds,
+            "mempool_failure_applies_to_root_peers": True,
             "warmup_seconds": self.config.warmup_seconds,
             "measurement_seconds": self.config.measurement_seconds,
             "measurement_source": str(self.fast_block_dir),

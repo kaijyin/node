@@ -39,6 +39,16 @@ The top-level observation fields `measurement` and `node_ingress_ms` remain
 aliases of `recent_window` for existing readers; `apply_time_ms` is also exposed
 there. Historical observations are preserved without fabricating new fields.
 These summaries remain separate from the fixed-duration peer-exploration runs.
+New observations also include `mempool`: stable-window eligibility, the latest
+complete nonempty raw full-market bundle's receipt time/path, age and status.
+After a continuous current-session minute with every block's ingress at most
+one second, a missing receipt or one older than 30 seconds rejects the peer,
+including a root peer. `HL_PEER_GUARD_MEMPOOL_STALE_SECONDS` changes that timeout.
+Only completed raw JSONL records count; file mtime and partial/empty records do
+not. Catch-up/incomplete windows defer this rule, and read errors fail the check
+without blaming the peer. A mempool rejection rotates the peer using the existing
+deployment/switch locks, then rechecks the replacement; it never fresh-deploys.
+This uses the existing 15-minute timer, not a continuous mempool watchdog.
 The command and audit trigger retain the legacy name `hourly`; systemd controls
 the actual check interval.
 

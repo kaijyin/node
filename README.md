@@ -174,6 +174,18 @@ fresh deploy，完成后先预热 5 分钟，再评估最近 1 分钟窗口。�
 [`自动巡检 summary 说明`](peer_latency/analysis/summaries/automatic_peer_guard/README.md)。重连只
 关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。
 
+`peer_guard` 还检查原始全市场 mempool：在当前 session 得到最近完整连续的稳态
+窗口（默认 1 分钟、至少 30 个连续高度，所有 block 的 ingress 不超过 1 秒）后，
+读取 `data/mempool_txs/hourly/YYYYMMDD/hour` 的有限尾部。必须存在本 session 的
+完整、非空 bundle，且记录内接收时间距现在不超过 30 秒；文件 mtime、空 action、
+未写完的 JSON 行不能作为健康凭据。超时可用
+`HL_PEER_GUARD_MEMPOOL_STALE_SECONDS` 配置。缺失或过期直接触发 `switch_peer`，
+包括 root peer；这一故障只换 peer，不触发 fresh deploy。换后重新取得完整稳态
+窗口并检查 mempool，不能只凭区块恢复接受节点。追块、窗口不完整时记录
+`deferred_until_stable`；读取权限/磁盘错误报告检查失败，不据此切节点。
+这项规则沿用现有 15 分钟巡检周期，记录在每条 summary 的 `mempool` 字段中；
+它验证 node 原始流，collector 到策略的交付由策略自己的输入门控保护。
+
 有关示例及所有可写入数据类型的更多信息，请参阅[文档](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/nodes/reading-l1-data)。
 
 - **交易区块：**

@@ -30,6 +30,7 @@ from peer_guard import (
     exact_trailing_window,
     load_blocks_since,
     load_root_peer_ips,
+    latest_mempool_receipt,
     max_gap_seconds,
     main,
     parse_peer_event,
@@ -1259,6 +1260,110 @@ class JournalAndNetworkTest(unittest.TestCase):
             commands,
             [(["sudo", "-n", "test", "-e", "/proc/123/ns/net"], False)],
         )
+
+
+class MempoolHealthTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.guard = PeerGuard(config(Path(self.tmp.name)))
+        self.context = PeerGuardFlowTest.context("1.1.1.1", "mempool-session")
+        self.blocks = [block(i, 100, i + 1) for i in range(61)]
+        self.now = self.blocks[-1].begin_ns
+        self.clock = patch("peer_guard.time.time_ns", return_value=self.now)
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
+
+    def receipt(self, at: int, *, actions=None, newline=True) -> Path:
+        stamp = timestamp(at)
+        path = self.guard.config.data_dir / "mempool_txs" / "hourly" / utc_date_key(at) / str(int(stamp[11:13]))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = [stamp, {"tx_hash": "bundle", "signed_actions": [{}] if actions is None else actions}]
+        with path.open("a") as output:
+            output.write(json.dumps(payload) + ("\n" if newline else ""))
+        return path
+
+    def test_missing_mempool_rotates_even_root_with_good_latency(self) -> None:
+        self.guard.config = replace(self.guard.config, root_peer_ips=frozenset({"1.1.1.1"}))
+        result = self.guard.observation("hourly", self.context, self.blocks)
+        self.assertEqual(result["mempool"]["status"], "missing")
+        self.assertEqual((result["decision"], result["action"]), ("rejected", "switch_peer"))
+        self.assertEqual(result["peer_policy"]["latency_action"], "keep_peer")
+        self.assertFalse(result["peer_policy"]["action_overridden"])
+
+    def test_recent_real_bundle_accepts_then_stale_timestamp_rejects_despite_touch(self) -> None:
+        path = self.receipt(self.now - 30_000_000_000)
+        self.assertEqual(self.guard.mempool_health(self.context, self.blocks)["status"], "healthy")
+        path.write_text("")
+        self.receipt(self.now - 30_000_000_001)
+        os.utime(path, None)
+        result = self.guard.observation("hourly", self.context, self.blocks)
+        self.assertEqual(result["mempool"]["status"], "stale")
+        self.assertEqual(result["action"], "switch_peer")
+
+    def test_empty_malformed_and_partial_rows_do_not_renew_receipt(self) -> None:
+        path = self.receipt(self.now - 31_000_000_000)
+        with path.open("a") as output:
+            output.write("not json\n")
+        self.receipt(self.now, actions=[])
+        self.receipt(self.now, newline=False)
+        result = self.guard.mempool_health(self.context, self.blocks)
+        self.assertEqual(result["status"], "stale")
+        self.assertEqual(result["last_receipt"]["received_at_ns"], self.now - 31_000_000_000)
+
+    def test_hour_and_midnight_rotation_uses_previous_complete_receipt(self) -> None:
+        now = parse_utc_ns("2026-09-04T00:00:01Z")
+        self.receipt(now - 2_000_000_000)
+        self.receipt(now, newline=False)
+        self.assertEqual(latest_mempool_receipt(self.guard.config.data_dir, now)["received_at_ns"], now - 2_000_000_000)
+
+    def test_old_session_receipt_cannot_accept_new_session(self) -> None:
+        self.receipt(self.now - 10_000_000_000)
+        # A configured long receipt threshold must still not reuse old peers.
+        self.guard.config = replace(self.guard.config, mempool_stale_seconds=300)
+        context = replace(self.context, session=replace(self.context.session,
+                          connected_at_ns=self.now - 5_000_000_000))
+        self.assertEqual(self.guard.mempool_health(context, self.blocks)["status"], "stale")
+
+    def test_unstable_catchup_gaps_duplicates_and_short_windows_defer(self) -> None:
+        cases = [self.blocks[:30], self.blocks[:-1],
+                 [replace(b, ingress_ns=20_000_000_000) for b in self.blocks],
+                 self.blocks[:30] + self.blocks[31:],
+                 self.blocks[:30] + [self.blocks[29]] + self.blocks[31:]]
+        # The shortened final window is stale at this later check time.
+        for index, values in enumerate(cases):
+            with self.subTest(index=index), patch("peer_guard.latest_mempool_receipt") as read:
+                with patch("peer_guard.time.time_ns", return_value=self.now + (20_000_000_000 if index == 1 else 0)):
+                    result = self.guard.mempool_health(self.context, values)
+                self.assertEqual(result["status"], "deferred_until_stable")
+                read.assert_not_called()
+
+    def test_unreadable_input_does_not_accuse_peer(self) -> None:
+        with patch("pathlib.Path.open", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(GuardError, "cannot read raw mempool"):
+                self.guard.mempool_health(self.context, self.blocks)
+
+    def test_failure_uses_locked_switch_and_rechecks_replacement(self) -> None:
+        other = replace(self.context, peer_ip="2.2.2.2", session=replace(self.context.session, event_id="replacement", peer_ip="2.2.2.2"))
+        self.guard.wait_for_context = Mock(side_effect=[self.context, other])
+        self.guard.wait_for_measurement = Mock(return_value=self.blocks)
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.network = Mock()
+        def switch(expected_ip):
+            self.receipt(self.now)
+            return self.now, expected_ip
+        self.guard.switch_peer = Mock(side_effect=switch)
+        self.guard.run_fresh_deploy = Mock(side_effect=AssertionError("mempool failure must not fresh-deploy"))
+        with patch("peer_guard.time.sleep"):
+            self.assertEqual(self.guard.hourly(), 0)
+        self.guard.switch_peer.assert_called_once_with(expected_ip="1.1.1.1")
+        self.guard.network.close_peer.assert_not_called()
+        self.assertEqual([r["mempool"]["status"] for r in self.guard.journal.observations], ["missing", "healthy"])
+
+    def test_timeout_validation(self) -> None:
+        for timeout in [0, -1, float("nan"), float("inf")]:
+            with self.assertRaises(GuardError):
+                replace(self.guard.config, mempool_stale_seconds=timeout)
 
 
 if __name__ == "__main__":
