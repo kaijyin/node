@@ -166,7 +166,7 @@ services:
       - --io-threads
       - "12"
       - --broadcast-capacity
-      - "1024"
+      - "8192"
       - --streams
       - l4Book,triggerOrders,trailingOrders,twapOrders,l4_full,fills,user,replicaActions,markPx,mempool_txn,blockBundles
       - --coins
