@@ -25,6 +25,10 @@ class ArchiveDiscoveryTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(('NODE_', 'MARKET_DATA_'))}
         self.env['NODE_DATA_PATH'] = str(self.root)
+        proc = self.root / 'test-proc'
+        (proc / '1' / 'fd').mkdir(parents=True)
+        (proc / '1' / 'maps').write_text('')
+        self.env['NODE_PROC_PATH'] = str(proc)
 
     def archive(self, name, schema=10):
         root = self.root / name

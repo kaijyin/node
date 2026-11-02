@@ -65,21 +65,32 @@ services:
       context: ./pruner
     init: true
     restart: unless-stopped
+    # Read cross-UID host fd/maps through a read-only proc mount. Keep the
+    # container's own PID namespace; no host PID namespace or Docker socket.
+    cap_add:
+      - SYS_PTRACE
     environment:
-      NODE_FILLS_RETENTION_MINUTES: ${NODE_FILLS_RETENTION_MINUTES:-1440}
-      NODE_TWAP_RETENTION_MINUTES: ${NODE_TWAP_RETENTION_MINUTES:-1440}
-      NODE_ORDER_STATUS_RETENTION_MINUTES: ${NODE_ORDER_STATUS_RETENTION_MINUTES:-1440}
-      NODE_BOOK_DIFF_RETENTION_MINUTES: ${NODE_BOOK_DIFF_RETENTION_MINUTES:-1440}
-      NODE_REPLICA_RETENTION_MINUTES: ${NODE_REPLICA_RETENTION_MINUTES:-1440}
+      NODE_PROC_PATH: /host/proc
+      NODE_FILLS_RETENTION_MINUTES: ${NODE_FILLS_RETENTION_MINUTES:-60}
+      NODE_TWAP_RETENTION_MINUTES: ${NODE_TWAP_RETENTION_MINUTES:-60}
+      NODE_ORDER_STATUS_RETENTION_MINUTES: ${NODE_ORDER_STATUS_RETENTION_MINUTES:-60}
+      NODE_BOOK_DIFF_RETENTION_MINUTES: ${NODE_BOOK_DIFF_RETENTION_MINUTES:-60}
+      NODE_REPLICA_RETENTION_MINUTES: ${NODE_REPLICA_RETENTION_MINUTES:-60}
       NODE_ABCI_RETENTION_MINUTES: ${NODE_ABCI_RETENTION_MINUTES:-120}
-      NODE_STREAMING_RETENTION_MINUTES: ${NODE_STREAMING_RETENTION_MINUTES:-120}
-      NODE_MEMPOOL_RETENTION_MINUTES: ${NODE_MEMPOOL_RETENTION_MINUTES:-120}
+      NODE_STREAMING_RETENTION_MINUTES: ${NODE_STREAMING_RETENTION_MINUTES:-60}
+      NODE_MEMPOOL_RETENTION_MINUTES: ${NODE_MEMPOOL_RETENTION_MINUTES:-60}
       MARKET_DATA_PATH: /home/hluser/hl/data/market-data
       MARKET_DATA_RETENTION_DAYS: ${MARKET_DATA_RETENTION_DAYS:-7}
     depends_on:
       node:
         condition: service_started
     volumes:
+      - type: bind
+        source: /proc
+        target: /host/proc
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
         target: /home/hluser/hl/data

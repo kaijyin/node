@@ -5,14 +5,14 @@ DATA_PATH="${NODE_DATA_PATH:-/home/hluser/hl/data}"
 LOCK_FILE="/tmp/hyperliquid-node-data-prune.lock"
 
 LEGACY_RETENTION_MINUTES="${NODE_RETENTION_MINUTES:-}"
-FILLS_RETENTION_MINUTES="${NODE_FILLS_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
-TWAP_RETENTION_MINUTES="${NODE_TWAP_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
-ORDER_STATUS_RETENTION_MINUTES="${NODE_ORDER_STATUS_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
-BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
-REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-1440}}"
+FILLS_RETENTION_MINUTES="${NODE_FILLS_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-60}}"
+TWAP_RETENTION_MINUTES="${NODE_TWAP_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-60}}"
+ORDER_STATUS_RETENTION_MINUTES="${NODE_ORDER_STATUS_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-60}}"
+BOOK_DIFF_RETENTION_MINUTES="${NODE_BOOK_DIFF_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-60}}"
+REPLICA_RETENTION_MINUTES="${NODE_REPLICA_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-60}}"
 ABCI_RETENTION_MINUTES="${NODE_ABCI_RETENTION_MINUTES:-${LEGACY_RETENTION_MINUTES:-120}}"
-STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-120}"
-MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-120}"
+STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-60}"
+MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-60}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
 
@@ -77,45 +77,23 @@ delete_source() {
 log "Cleanup run started"
 log "Retention minutes: fills=${FILLS_RETENTION_MINUTES}, twap=${TWAP_RETENTION_MINUTES}, order_statuses=${ORDER_STATUS_RETENTION_MINUTES}, book_diffs=${BOOK_DIFF_RETENTION_MINUTES}, replica_cmds=${REPLICA_RETENTION_MINUTES}, periodic_abci_states=${ABCI_RETENTION_MINUTES}, mempool_txs=${MEMPOOL_RETENTION_MINUTES}"
 
-# Stream files are live-only. Each stream has an independent retention window.
-prune_stream() {
-    local directory=$1
-    local retention_minutes=$2
-    source_root="${DATA_PATH}/${directory}"
-    [ -d "$source_root" ] || return 0
-
-    while IFS= read -r -d '' source; do
-        if ! delete_source "$source"; then
-            failed_files=$((failed_files + 1))
-        fi
-    done < <(find "$source_root" -type f -mmin +"$retention_minutes" -print0)
-}
-
-prune_stream "node_fills_by_block" "$FILLS_RETENTION_MINUTES"
-prune_stream "node_twap_statuses_by_block" "$TWAP_RETENTION_MINUTES"
-prune_stream "node_order_statuses_by_block" "$ORDER_STATUS_RETENTION_MINUTES"
-prune_stream "node_raw_book_diffs_by_block" "$BOOK_DIFF_RETENTION_MINUTES"
-prune_stream "node_fills_streaming" "$STREAMING_RETENTION_MINUTES"
-prune_stream "node_twap_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
-prune_stream "node_order_statuses_streaming" "$STREAMING_RETENTION_MINUTES"
-prune_stream "node_raw_book_diffs_streaming" "$STREAMING_RETENTION_MINUTES"
-# Hourly mempool files expire by their last write, preserving the active file
-# and any boundary-hour file that still contains data within the retention window.
-prune_stream "mempool_txs" "$MEMPOOL_RETENTION_MINUTES"
-
-# actions-and-responses creates immutable replica shards. These are also
-# live-only and use their own retention window.
-REPLICA_DIR="${DATA_PATH}/replica_cmds"
-if [ -d "$REPLICA_DIR" ]; then
-    while IFS= read -r -d '' source; do
-        if ! delete_source "$source"; then
-            failed_files=$((failed_files + 1))
-        fi
-    done < <(find "$REPLICA_DIR" -type f -mmin +"$REPLICA_RETENTION_MINUTES" -print0)
-
-    # Do not remove empty directories below replica_cmds. The node creates a
-    # new start/date directory before opening its first shard, so deleting an
-    # apparently empty directory here can race that open and crash the node.
+# Node market files expire by their last write; whole boundary files remain.
+# The helper checks host readers/writers/mappings and revalidates each inode.
+# It never traverses archive/state directories or removes live directories.
+if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_live_data.py" \
+    --root "$DATA_PATH" --proc-root "${NODE_PROC_PATH:-/proc}" \
+    --stream "node_fills_by_block=$FILLS_RETENTION_MINUTES" \
+    --stream "node_twap_statuses_by_block=$TWAP_RETENTION_MINUTES" \
+    --stream "node_order_statuses_by_block=$ORDER_STATUS_RETENTION_MINUTES" \
+    --stream "node_raw_book_diffs_by_block=$BOOK_DIFF_RETENTION_MINUTES" \
+    --stream "node_fills_streaming=$STREAMING_RETENTION_MINUTES" \
+    --stream "node_twap_statuses_streaming=$STREAMING_RETENTION_MINUTES" \
+    --stream "node_order_statuses_streaming=$STREAMING_RETENTION_MINUTES" \
+    --stream "node_raw_book_diffs_streaming=$STREAMING_RETENTION_MINUTES" \
+    --stream "mempool_txs=$MEMPOOL_RETENTION_MINUTES" \
+    --stream "replica_cmds=$REPLICA_RETENTION_MINUTES" --apply; then
+    log "Node market cleanup failed; see guarded cleanup result above"
+    failed_files=$((failed_files + 1))
 fi
 
 # periodic_abci_state_statuses acts as the completion marker for an RMP file.
@@ -166,7 +144,7 @@ if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
     failed_files=$((failed_files + 1))
 fi
 
-log "Cleanup run completed: ${deleted_source_files} expired live files deleted, ${deleted_source_bytes} source bytes deleted, ${failed_files} failures"
+log "Cleanup run completed: node market totals above; ${deleted_source_files} expired state/marker files deleted, ${deleted_source_bytes} state/marker bytes deleted, ${failed_files} failures"
 
 if [ "$failed_files" -ne 0 ]; then
     exit 1
