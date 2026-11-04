@@ -1,6 +1,6 @@
 {
   "schema_version": 6,
-  "updated_at": "2026-11-04T11:12:31.015825Z",
+  "updated_at": "2026-11-04T14:42:44.164003Z",
   "metric": {
     "name": "node_ingress",
     "definition": "begin_block_wall_time - block_time",
@@ -46,9 +46,9 @@
     "persistent_rejections": false,
     "rejected_peers_path": "/home/ec2-user/hl/node/peer_latency/analysis/summaries/automatic_peer_guard/rejected_peers.json"
   },
-  "observation_count": 1923,
-  "accepted_count": 1738,
-  "rejected_count": 185,
+  "observation_count": 1937,
+  "accepted_count": 1744,
+  "rejected_count": 193,
   "peer_switch_count": 0,
   "fresh_deploy_count": 2,
   "observations": [
@@ -324917,6 +324917,2491 @@
         "mode": "measure_and_keep",
         "latency_decision": "rejected",
         "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1924,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/11",
+          "received_at": "2026-11-04T11:27:31.753149653",
+          "received_at_ns": 1793791651753149653
+        },
+        "age_seconds": 0.007259642,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T11:27:31.909645Z",
+      "measurement": {
+        "started_at": "2026-11-04T11:26:31.677403069",
+        "finished_at": "2026-11-04T11:27:31.649659651",
+        "duration_seconds": 59.972256582,
+        "first_height": 1208760308,
+        "last_height": 1208761013,
+        "max_sample_gap_seconds": 0.204952172,
+        "unique_heights": 706,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.027743418,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 706,
+        "mean_ms": 179.5576247450425,
+        "stdev_ms": 33.75044101133056,
+        "p50_ms": 168.7331455,
+        "p90_ms": 224.9788865,
+        "p95_ms": 227.322695,
+        "p99_ms": 238.59786370000015,
+        "min_ms": 121.386397,
+        "max_ms": 252.412837,
+        "over_accept_threshold_count": 397,
+        "over_accept_threshold_percent": 56.23229461756374,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 706,
+        "mean_ms": 23.606882087818697,
+        "stdev_ms": 14.800055610411935,
+        "p50_ms": 22.806886499999997,
+        "p90_ms": 41.553636499999996,
+        "p95_ms": 48.935845,
+        "p99_ms": 68.03167640000018,
+        "min_ms": 0.158167,
+        "max_ms": 109.689636,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T11:26:31.649660Z",
+          "finished_at": "2026-11-04T11:27:31.649660Z",
+          "start_ns": 1793791591649659651,
+          "end_ns": 1793791651649659651,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:26:31.677403069",
+          "finished_at": "2026-11-04T11:27:31.649659651",
+          "duration_seconds": 59.972256582,
+          "first_height": 1208760308,
+          "last_height": 1208761013,
+          "max_sample_gap_seconds": 0.204952172,
+          "unique_heights": 706,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.027743418,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 706,
+          "mean_ms": 179.5576247450425,
+          "stdev_ms": 33.75044101133056,
+          "p50_ms": 168.7331455,
+          "p90_ms": 224.9788865,
+          "p95_ms": 227.322695,
+          "p99_ms": 238.59786370000015,
+          "min_ms": 121.386397,
+          "max_ms": 252.412837,
+          "over_accept_threshold_count": 397,
+          "over_accept_threshold_percent": 56.23229461756374,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 706,
+          "mean_ms": 23.606882087818697,
+          "stdev_ms": 14.800055610411935,
+          "p50_ms": 22.806886499999997,
+          "p90_ms": 41.553636499999996,
+          "p95_ms": 48.935845,
+          "p99_ms": 68.03167640000018,
+          "min_ms": 0.158167,
+          "max_ms": 109.689636,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T11:12:30.729548Z",
+          "finished_at": "2026-11-04T11:27:31.649660Z",
+          "start_ns": 1793790750729547996,
+          "end_ns": 1793791651649659651,
+          "duration_seconds": 900.920111655,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:12:30.840644322",
+          "finished_at": "2026-11-04T11:27:31.649659651",
+          "duration_seconds": 900.809015329,
+          "first_height": 1208750411,
+          "last_height": 1208761013,
+          "max_sample_gap_seconds": 0.305249097,
+          "unique_heights": 10603,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.111096326,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 10603,
+          "mean_ms": 181.37788788201453,
+          "stdev_ms": 34.48823441975597,
+          "p50_ms": 169.594662,
+          "p90_ms": 225.23823900000002,
+          "p95_ms": 229.0252733,
+          "p99_ms": 246.0979634199999,
+          "min_ms": 116.80594,
+          "max_ms": 375.818076
+        },
+        "apply_time_ms": {
+          "count": 10603,
+          "mean_ms": 25.004403647646896,
+          "stdev_ms": 17.705201550674218,
+          "p50_ms": 23.069772,
+          "p90_ms": 46.33368840000001,
+          "p95_ms": 56.0620708,
+          "p99_ms": 82.87489809999992,
+          "min_ms": 0.135515,
+          "max_ms": 186.153909,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1923,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793791651649659651
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1925,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/11",
+          "received_at": "2026-11-04T11:42:32.901337501",
+          "received_at_ns": 1793792552901337501
+        },
+        "age_seconds": 0.012359885,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T11:42:33.094071Z",
+      "measurement": {
+        "started_at": "2026-11-04T11:41:32.844607539",
+        "finished_at": "2026-11-04T11:42:32.791142018",
+        "duration_seconds": 59.946534479,
+        "first_height": 1208771029,
+        "last_height": 1208771767,
+        "max_sample_gap_seconds": 0.204565607,
+        "unique_heights": 739,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.053465521,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 739,
+        "mean_ms": 173.610749985115,
+        "stdev_ms": 30.822602225309762,
+        "p50_ms": 166.66963,
+        "p90_ms": 222.7140718,
+        "p95_ms": 226.2050407,
+        "p99_ms": 248.94829848,
+        "min_ms": 119.652666,
+        "max_ms": 310.151283,
+        "over_accept_threshold_count": 389,
+        "over_accept_threshold_percent": 52.63870094722598,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 739,
+        "mean_ms": 29.40287807983762,
+        "stdev_ms": 20.975072494928924,
+        "p50_ms": 27.5628,
+        "p90_ms": 53.196390400000006,
+        "p95_ms": 64.70424050000003,
+        "p99_ms": 101.37438434,
+        "min_ms": 0.174006,
+        "max_ms": 134.116934,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T11:41:32.791142Z",
+          "finished_at": "2026-11-04T11:42:32.791142Z",
+          "start_ns": 1793792492791142018,
+          "end_ns": 1793792552791142018,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:41:32.844607539",
+          "finished_at": "2026-11-04T11:42:32.791142018",
+          "duration_seconds": 59.946534479,
+          "first_height": 1208771029,
+          "last_height": 1208771767,
+          "max_sample_gap_seconds": 0.204565607,
+          "unique_heights": 739,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.053465521,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 739,
+          "mean_ms": 173.610749985115,
+          "stdev_ms": 30.822602225309762,
+          "p50_ms": 166.66963,
+          "p90_ms": 222.7140718,
+          "p95_ms": 226.2050407,
+          "p99_ms": 248.94829848,
+          "min_ms": 119.652666,
+          "max_ms": 310.151283,
+          "over_accept_threshold_count": 389,
+          "over_accept_threshold_percent": 52.63870094722598,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 739,
+          "mean_ms": 29.40287807983762,
+          "stdev_ms": 20.975072494928924,
+          "p50_ms": 27.5628,
+          "p90_ms": 53.196390400000006,
+          "p95_ms": 64.70424050000003,
+          "p99_ms": 101.37438434,
+          "min_ms": 0.174006,
+          "max_ms": 134.116934,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T11:27:31.649660Z",
+          "finished_at": "2026-11-04T11:42:32.791142Z",
+          "start_ns": 1793791651649659651,
+          "end_ns": 1793792552791142018,
+          "duration_seconds": 901.141482367,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:27:31.698428573",
+          "finished_at": "2026-11-04T11:42:32.791142018",
+          "duration_seconds": 901.092713445,
+          "first_height": 1208761014,
+          "last_height": 1208771767,
+          "max_sample_gap_seconds": 0.293193248,
+          "unique_heights": 10754,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.048768922,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 10754,
+          "mean_ms": 179.9753685393342,
+          "stdev_ms": 36.220368894084054,
+          "p50_ms": 168.8301275,
+          "p90_ms": 225.1846376,
+          "p95_ms": 228.7564098,
+          "p99_ms": 251.91477305999996,
+          "min_ms": 114.943885,
+          "max_ms": 507.567194
+        },
+        "apply_time_ms": {
+          "count": 10754,
+          "mean_ms": 27.995974121350194,
+          "stdev_ms": 20.675954588750134,
+          "p50_ms": 25.494127,
+          "p90_ms": 52.624105100000016,
+          "p95_ms": 63.99201185000004,
+          "p99_ms": 98.76793376999976,
+          "min_ms": 0.124252,
+          "max_ms": 287.644265,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1924,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793792552791142018
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1926,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/11",
+          "received_at": "2026-11-04T11:57:33.769584724",
+          "received_at_ns": 1793793453769584724
+        },
+        "age_seconds": 0.084494915,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T11:57:34.016391Z",
+      "measurement": {
+        "started_at": "2026-11-04T11:56:33.711351542",
+        "finished_at": "2026-11-04T11:57:33.703664313",
+        "duration_seconds": 59.992312771,
+        "first_height": 1208781677,
+        "last_height": 1208782384,
+        "max_sample_gap_seconds": 0.208121099,
+        "unique_heights": 708,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.007687229,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 708,
+        "mean_ms": 185.28883245480228,
+        "stdev_ms": 34.810160795054344,
+        "p50_ms": 176.1285195,
+        "p90_ms": 226.24631870000002,
+        "p95_ms": 229.45512675,
+        "p99_ms": 238.05461443999997,
+        "min_ms": 119.813512,
+        "max_ms": 247.690766,
+        "over_accept_threshold_count": 451,
+        "over_accept_threshold_percent": 63.70056497175141,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 708,
+        "mean_ms": 30.894195995762715,
+        "stdev_ms": 19.95216982551228,
+        "p50_ms": 30.0332025,
+        "p90_ms": 55.213021100000006,
+        "p95_ms": 67.95762604999999,
+        "p99_ms": 86.7844427699999,
+        "min_ms": 0.181869,
+        "max_ms": 118.166133,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T11:56:33.703664Z",
+          "finished_at": "2026-11-04T11:57:33.703664Z",
+          "start_ns": 1793793393703664313,
+          "end_ns": 1793793453703664313,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:56:33.711351542",
+          "finished_at": "2026-11-04T11:57:33.703664313",
+          "duration_seconds": 59.992312771,
+          "first_height": 1208781677,
+          "last_height": 1208782384,
+          "max_sample_gap_seconds": 0.208121099,
+          "unique_heights": 708,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.007687229,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 708,
+          "mean_ms": 185.28883245480228,
+          "stdev_ms": 34.810160795054344,
+          "p50_ms": 176.1285195,
+          "p90_ms": 226.24631870000002,
+          "p95_ms": 229.45512675,
+          "p99_ms": 238.05461443999997,
+          "min_ms": 119.813512,
+          "max_ms": 247.690766,
+          "over_accept_threshold_count": 451,
+          "over_accept_threshold_percent": 63.70056497175141,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 708,
+          "mean_ms": 30.894195995762715,
+          "stdev_ms": 19.95216982551228,
+          "p50_ms": 30.0332025,
+          "p90_ms": 55.213021100000006,
+          "p95_ms": 67.95762604999999,
+          "p99_ms": 86.7844427699999,
+          "min_ms": 0.181869,
+          "max_ms": 118.166133,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T11:42:32.791142Z",
+          "finished_at": "2026-11-04T11:57:33.703664Z",
+          "start_ns": 1793792552791142018,
+          "end_ns": 1793793453703664313,
+          "duration_seconds": 900.912522295,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:42:32.847059814",
+          "finished_at": "2026-11-04T11:57:33.703664313",
+          "duration_seconds": 900.856604499,
+          "first_height": 1208771768,
+          "last_height": 1208782384,
+          "max_sample_gap_seconds": 0.307936703,
+          "unique_heights": 10617,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.055917796,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 10617,
+          "mean_ms": 182.62876461015352,
+          "stdev_ms": 42.88367502029306,
+          "p50_ms": 169.702049,
+          "p90_ms": 225.5449496,
+          "p95_ms": 229.4827962,
+          "p99_ms": 251.78134804000004,
+          "min_ms": 117.508112,
+          "max_ms": 832.289843
+        },
+        "apply_time_ms": {
+          "count": 10617,
+          "mean_ms": 28.303508062823774,
+          "stdev_ms": 20.663041431382684,
+          "p50_ms": 25.908844,
+          "p90_ms": 52.6433296,
+          "p95_ms": 64.02413639999996,
+          "p99_ms": 99.36076648,
+          "min_ms": 0.126766,
+          "max_ms": 188.518881,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1925,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793793453703664313
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1927,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/12",
+          "received_at": "2026-11-04T12:12:34.829494382",
+          "received_at_ns": 1793794354829494382
+        },
+        "age_seconds": 0.056031423,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T12:12:35.066763Z",
+      "measurement": {
+        "started_at": "2026-11-04T12:11:34.725193393",
+        "finished_at": "2026-11-04T12:12:34.701932246",
+        "duration_seconds": 59.976738853,
+        "first_height": 1208792636,
+        "last_height": 1208793355,
+        "max_sample_gap_seconds": 0.207845686,
+        "unique_heights": 720,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.023261147,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 720,
+        "mean_ms": 183.93096801944444,
+        "stdev_ms": 42.34120986854739,
+        "p50_ms": 168.297374,
+        "p90_ms": 229.2259444,
+        "p95_ms": 245.28659844999999,
+        "p99_ms": 340.02081429999964,
+        "min_ms": 120.401897,
+        "max_ms": 391.096509,
+        "over_accept_threshold_count": 402,
+        "over_accept_threshold_percent": 55.833333333333336,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 720,
+        "mean_ms": 36.457029265277775,
+        "stdev_ms": 27.08927256171518,
+        "p50_ms": 32.2988515,
+        "p90_ms": 71.12902030000001,
+        "p95_ms": 90.11912704999997,
+        "p99_ms": 116.75012810999998,
+        "min_ms": 0.197823,
+        "max_ms": 202.780941,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T12:11:34.701932Z",
+          "finished_at": "2026-11-04T12:12:34.701932Z",
+          "start_ns": 1793794294701932246,
+          "end_ns": 1793794354701932246,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:11:34.725193393",
+          "finished_at": "2026-11-04T12:12:34.701932246",
+          "duration_seconds": 59.976738853,
+          "first_height": 1208792636,
+          "last_height": 1208793355,
+          "max_sample_gap_seconds": 0.207845686,
+          "unique_heights": 720,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.023261147,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 720,
+          "mean_ms": 183.93096801944444,
+          "stdev_ms": 42.34120986854739,
+          "p50_ms": 168.297374,
+          "p90_ms": 229.2259444,
+          "p95_ms": 245.28659844999999,
+          "p99_ms": 340.02081429999964,
+          "min_ms": 120.401897,
+          "max_ms": 391.096509,
+          "over_accept_threshold_count": 402,
+          "over_accept_threshold_percent": 55.833333333333336,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 720,
+          "mean_ms": 36.457029265277775,
+          "stdev_ms": 27.08927256171518,
+          "p50_ms": 32.2988515,
+          "p90_ms": 71.12902030000001,
+          "p95_ms": 90.11912704999997,
+          "p99_ms": 116.75012810999998,
+          "min_ms": 0.197823,
+          "max_ms": 202.780941,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T11:57:33.703664Z",
+          "finished_at": "2026-11-04T12:12:34.701932Z",
+          "start_ns": 1793793453703664313,
+          "end_ns": 1793794354701932246,
+          "duration_seconds": 900.998267933,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T11:57:33.782432873",
+          "finished_at": "2026-11-04T12:12:34.701932246",
+          "duration_seconds": 900.919499373,
+          "first_height": 1208782385,
+          "last_height": 1208793355,
+          "max_sample_gap_seconds": 0.944734612,
+          "unique_heights": 10971,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.07876856,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 10971,
+          "mean_ms": 185.44450516853522,
+          "stdev_ms": 93.60052664869538,
+          "p50_ms": 167.933624,
+          "p90_ms": 225.578813,
+          "p95_ms": 229.699421,
+          "p99_ms": 344.3875972999983,
+          "min_ms": 117.975642,
+          "max_ms": 1739.04848
+        },
+        "apply_time_ms": {
+          "count": 10971,
+          "mean_ms": 31.883835710509523,
+          "stdev_ms": 25.252912995165087,
+          "p50_ms": 29.07574,
+          "p90_ms": 60.045614,
+          "p95_ms": 74.6472335,
+          "p99_ms": 110.41980889999996,
+          "min_ms": 0.131549,
+          "max_ms": 940.270375,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1926,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793794354701932246
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1928,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/12",
+          "received_at": "2026-11-04T12:27:35.829187859",
+          "received_at_ns": 1793795255829187859
+        },
+        "age_seconds": 0.005072585,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T12:27:35.996995Z",
+      "measurement": {
+        "started_at": "2026-11-04T12:26:35.721266460",
+        "finished_at": "2026-11-04T12:27:35.688889171",
+        "duration_seconds": 59.967622711,
+        "first_height": 1208804212,
+        "last_height": 1208805049,
+        "max_sample_gap_seconds": 0.224151659,
+        "unique_heights": 838,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.032377289,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 838,
+        "mean_ms": 165.6745663770883,
+        "stdev_ms": 39.68052846280454,
+        "p50_ms": 156.451429,
+        "p90_ms": 184.5101037,
+        "p95_ms": 213.25859949999997,
+        "p99_ms": 374.09300589999987,
+        "min_ms": 118.912241,
+        "max_ms": 514.52875,
+        "over_accept_threshold_count": 246,
+        "over_accept_threshold_percent": 29.355608591885442,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 838,
+        "mean_ms": 30.01455475059666,
+        "stdev_ms": 26.2205772216406,
+        "p50_ms": 24.2725665,
+        "p90_ms": 58.54056220000004,
+        "p95_ms": 80.12011935,
+        "p99_ms": 126.62105370999998,
+        "min_ms": 0.171124,
+        "max_ms": 220.237946,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T12:26:35.688889Z",
+          "finished_at": "2026-11-04T12:27:35.688889Z",
+          "start_ns": 1793795195688889171,
+          "end_ns": 1793795255688889171,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:26:35.721266460",
+          "finished_at": "2026-11-04T12:27:35.688889171",
+          "duration_seconds": 59.967622711,
+          "first_height": 1208804212,
+          "last_height": 1208805049,
+          "max_sample_gap_seconds": 0.224151659,
+          "unique_heights": 838,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.032377289,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 838,
+          "mean_ms": 165.6745663770883,
+          "stdev_ms": 39.68052846280454,
+          "p50_ms": 156.451429,
+          "p90_ms": 184.5101037,
+          "p95_ms": 213.25859949999997,
+          "p99_ms": 374.09300589999987,
+          "min_ms": 118.912241,
+          "max_ms": 514.52875,
+          "over_accept_threshold_count": 246,
+          "over_accept_threshold_percent": 29.355608591885442,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 838,
+          "mean_ms": 30.01455475059666,
+          "stdev_ms": 26.2205772216406,
+          "p50_ms": 24.2725665,
+          "p90_ms": 58.54056220000004,
+          "p95_ms": 80.12011935,
+          "p99_ms": 126.62105370999998,
+          "min_ms": 0.171124,
+          "max_ms": 220.237946,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T12:12:34.701932Z",
+          "finished_at": "2026-11-04T12:27:35.688889Z",
+          "start_ns": 1793794354701932246,
+          "end_ns": 1793795255688889171,
+          "duration_seconds": 900.986956925,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:12:34.800207052",
+          "finished_at": "2026-11-04T12:27:35.688889171",
+          "duration_seconds": 900.888682119,
+          "first_height": 1208793356,
+          "last_height": 1208805049,
+          "max_sample_gap_seconds": 0.434817224,
+          "unique_heights": 11694,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.098274806,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 11694,
+          "mean_ms": 212.24512661732513,
+          "stdev_ms": 147.2512590063527,
+          "p50_ms": 168.81662749999998,
+          "p90_ms": 268.9517072000001,
+          "p95_ms": 432.3476349500002,
+          "p99_ms": 1033.6541296699995,
+          "min_ms": 118.426379,
+          "max_ms": 1626.630869
+        },
+        "apply_time_ms": {
+          "count": 11694,
+          "mean_ms": 41.72300204532239,
+          "stdev_ms": 33.90181217786849,
+          "p50_ms": 36.313902,
+          "p90_ms": 85.27906850000004,
+          "p95_ms": 105.41966795000002,
+          "p99_ms": 152.3115529399999,
+          "min_ms": 0.14294,
+          "max_ms": 433.831042,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1927,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793795255688889171
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1929,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/12",
+          "received_at": "2026-11-04T12:42:36.585674743",
+          "received_at_ns": 1793796156585674743
+        },
+        "age_seconds": 0.009346093,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T12:42:36.773863Z",
+      "measurement": {
+        "started_at": "2026-11-04T12:41:36.512384247",
+        "finished_at": "2026-11-04T12:42:36.476267507",
+        "duration_seconds": 59.96388326,
+        "first_height": 1208816926,
+        "last_height": 1208817770,
+        "max_sample_gap_seconds": 0.194274131,
+        "unique_heights": 845,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.03611674,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 845,
+        "mean_ms": 157.9804770473373,
+        "stdev_ms": 15.815020648480768,
+        "p50_ms": 155.346633,
+        "p90_ms": 174.6427492,
+        "p95_ms": 185.92345799999995,
+        "p99_ms": 222.17494736,
+        "min_ms": 121.731801,
+        "max_ms": 263.082294,
+        "over_accept_threshold_count": 174,
+        "over_accept_threshold_percent": 20.59171597633136,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 845,
+        "mean_ms": 23.925216455621303,
+        "stdev_ms": 20.293553305123627,
+        "p50_ms": 20.125736,
+        "p90_ms": 47.167480200000014,
+        "p95_ms": 61.9410684,
+        "p99_ms": 92.75528111999992,
+        "min_ms": 0.151616,
+        "max_ms": 189.275355,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T12:41:36.476268Z",
+          "finished_at": "2026-11-04T12:42:36.476268Z",
+          "start_ns": 1793796096476267507,
+          "end_ns": 1793796156476267507,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:41:36.512384247",
+          "finished_at": "2026-11-04T12:42:36.476267507",
+          "duration_seconds": 59.96388326,
+          "first_height": 1208816926,
+          "last_height": 1208817770,
+          "max_sample_gap_seconds": 0.194274131,
+          "unique_heights": 845,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.03611674,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 845,
+          "mean_ms": 157.9804770473373,
+          "stdev_ms": 15.815020648480768,
+          "p50_ms": 155.346633,
+          "p90_ms": 174.6427492,
+          "p95_ms": 185.92345799999995,
+          "p99_ms": 222.17494736,
+          "min_ms": 121.731801,
+          "max_ms": 263.082294,
+          "over_accept_threshold_count": 174,
+          "over_accept_threshold_percent": 20.59171597633136,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 845,
+          "mean_ms": 23.925216455621303,
+          "stdev_ms": 20.293553305123627,
+          "p50_ms": 20.125736,
+          "p90_ms": 47.167480200000014,
+          "p95_ms": 61.9410684,
+          "p99_ms": 92.75528111999992,
+          "min_ms": 0.151616,
+          "max_ms": 189.275355,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T12:27:35.688889Z",
+          "finished_at": "2026-11-04T12:42:36.476268Z",
+          "start_ns": 1793795255688889171,
+          "end_ns": 1793796156476267507,
+          "duration_seconds": 900.787378336,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:27:35.744576848",
+          "finished_at": "2026-11-04T12:42:36.476267507",
+          "duration_seconds": 900.731690659,
+          "first_height": 1208805050,
+          "last_height": 1208817770,
+          "max_sample_gap_seconds": 0.260284633,
+          "unique_heights": 12721,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.055687677,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12721,
+          "mean_ms": 168.04943764271678,
+          "stdev_ms": 54.7885822963794,
+          "p50_ms": 157.098357,
+          "p90_ms": 188.195251,
+          "p95_ms": 221.349855,
+          "p99_ms": 415.32050219999996,
+          "min_ms": 108.039338,
+          "max_ms": 862.873334
+        },
+        "apply_time_ms": {
+          "count": 12721,
+          "mean_ms": 30.697030348714723,
+          "stdev_ms": 25.73395136530465,
+          "p50_ms": 25.152358,
+          "p90_ms": 62.053251,
+          "p95_ms": 78.871505,
+          "p99_ms": 123.38299399999995,
+          "min_ms": 0.143729,
+          "max_ms": 256.174216,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1928,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793796156476267507
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1930,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "deferred_until_stable",
+        "stable_block_window": false,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery"
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T12:57:37.628095Z",
+      "measurement": {
+        "started_at": "2026-11-04T12:56:37.190867033",
+        "finished_at": "2026-11-04T12:57:37.161479930",
+        "duration_seconds": 59.970612897,
+        "first_height": 1208829760,
+        "last_height": 1208830582,
+        "max_sample_gap_seconds": 0.417189903,
+        "unique_heights": 823,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.029387103,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 823,
+        "mean_ms": 431.44107912272176,
+        "stdev_ms": 589.0469544617113,
+        "p50_ms": 168.683553,
+        "p90_ms": 1704.1198372000003,
+        "p95_ms": 1870.911146,
+        "p99_ms": 2513.548605059999,
+        "min_ms": 121.243275,
+        "max_ms": 2903.31501,
+        "over_accept_threshold_count": 456,
+        "over_accept_threshold_percent": 55.40704738760632,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 823,
+        "mean_ms": 50.67429190643986,
+        "stdev_ms": 46.80431292024038,
+        "p50_ms": 39.775008,
+        "p90_ms": 106.02735820000002,
+        "p95_ms": 137.0001352,
+        "p99_ms": 224.58941379999996,
+        "min_ms": 0.195767,
+        "max_ms": 409.246869,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T12:56:37.161480Z",
+          "finished_at": "2026-11-04T12:57:37.161480Z",
+          "start_ns": 1793796997161479930,
+          "end_ns": 1793797057161479930,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:56:37.190867033",
+          "finished_at": "2026-11-04T12:57:37.161479930",
+          "duration_seconds": 59.970612897,
+          "first_height": 1208829760,
+          "last_height": 1208830582,
+          "max_sample_gap_seconds": 0.417189903,
+          "unique_heights": 823,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.029387103,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 823,
+          "mean_ms": 431.44107912272176,
+          "stdev_ms": 589.0469544617113,
+          "p50_ms": 168.683553,
+          "p90_ms": 1704.1198372000003,
+          "p95_ms": 1870.911146,
+          "p99_ms": 2513.548605059999,
+          "min_ms": 121.243275,
+          "max_ms": 2903.31501,
+          "over_accept_threshold_count": 456,
+          "over_accept_threshold_percent": 55.40704738760632,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 823,
+          "mean_ms": 50.67429190643986,
+          "stdev_ms": 46.80431292024038,
+          "p50_ms": 39.775008,
+          "p90_ms": 106.02735820000002,
+          "p95_ms": 137.0001352,
+          "p99_ms": 224.58941379999996,
+          "min_ms": 0.195767,
+          "max_ms": 409.246869,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T12:42:36.476268Z",
+          "finished_at": "2026-11-04T12:57:37.161480Z",
+          "start_ns": 1793796156476267507,
+          "end_ns": 1793797057161479930,
+          "duration_seconds": 900.685212423,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:42:36.534085983",
+          "finished_at": "2026-11-04T12:57:37.161479930",
+          "duration_seconds": 900.627393947,
+          "first_height": 1208817771,
+          "last_height": 1208830582,
+          "max_sample_gap_seconds": 0.417189903,
+          "unique_heights": 12812,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.057818476,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12812,
+          "mean_ms": 204.10211433289106,
+          "stdev_ms": 188.91323943632173,
+          "p50_ms": 160.81995799999999,
+          "p90_ms": 261.58463699999993,
+          "p95_ms": 395.31520389999923,
+          "p99_ms": 1146.2672384499992,
+          "min_ms": 118.14108,
+          "max_ms": 2903.31501
+        },
+        "apply_time_ms": {
+          "count": 12812,
+          "mean_ms": 38.95644650343428,
+          "stdev_ms": 32.07936525912065,
+          "p50_ms": 32.644321500000004,
+          "p90_ms": 78.47228909999998,
+          "p95_ms": 98.73125639999999,
+          "p99_ms": 151.34360991999984,
+          "min_ms": 0.13257,
+          "max_ms": 409.246869,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1929,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793797057161479930
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1931,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/13",
+          "received_at": "2026-11-04T13:12:38.492657932",
+          "received_at_ns": 1793797958492657932
+        },
+        "age_seconds": 0.049227267,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T13:12:38.761637Z",
+      "measurement": {
+        "started_at": "2026-11-04T13:11:38.490387698",
+        "finished_at": "2026-11-04T13:12:38.450179537",
+        "duration_seconds": 59.959791839,
+        "first_height": 1208841175,
+        "last_height": 1208841890,
+        "max_sample_gap_seconds": 0.206200755,
+        "unique_heights": 716,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.040208161,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 716,
+        "mean_ms": 183.7939148519553,
+        "stdev_ms": 36.48196329877359,
+        "p50_ms": 171.7151465,
+        "p90_ms": 228.57593,
+        "p95_ms": 238.5735545,
+        "p99_ms": 263.83820860000003,
+        "min_ms": 121.222489,
+        "max_ms": 361.281191,
+        "over_accept_threshold_count": 435,
+        "over_accept_threshold_percent": 60.754189944134076,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 716,
+        "mean_ms": 33.398784937150836,
+        "stdev_ms": 25.376356184642187,
+        "p50_ms": 30.3448815,
+        "p90_ms": 65.3839405,
+        "p95_ms": 81.94407875,
+        "p99_ms": 112.92234460000002,
+        "min_ms": 0.203862,
+        "max_ms": 141.953647,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T13:11:38.450180Z",
+          "finished_at": "2026-11-04T13:12:38.450180Z",
+          "start_ns": 1793797898450179537,
+          "end_ns": 1793797958450179537,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:11:38.490387698",
+          "finished_at": "2026-11-04T13:12:38.450179537",
+          "duration_seconds": 59.959791839,
+          "first_height": 1208841175,
+          "last_height": 1208841890,
+          "max_sample_gap_seconds": 0.206200755,
+          "unique_heights": 716,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.040208161,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 716,
+          "mean_ms": 183.7939148519553,
+          "stdev_ms": 36.48196329877359,
+          "p50_ms": 171.7151465,
+          "p90_ms": 228.57593,
+          "p95_ms": 238.5735545,
+          "p99_ms": 263.83820860000003,
+          "min_ms": 121.222489,
+          "max_ms": 361.281191,
+          "over_accept_threshold_count": 435,
+          "over_accept_threshold_percent": 60.754189944134076,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 716,
+          "mean_ms": 33.398784937150836,
+          "stdev_ms": 25.376356184642187,
+          "p50_ms": 30.3448815,
+          "p90_ms": 65.3839405,
+          "p95_ms": 81.94407875,
+          "p99_ms": 112.92234460000002,
+          "min_ms": 0.203862,
+          "max_ms": 141.953647,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T12:57:37.161480Z",
+          "finished_at": "2026-11-04T13:12:38.450180Z",
+          "start_ns": 1793797057161479930,
+          "end_ns": 1793797958450179537,
+          "duration_seconds": 901.288699607,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T12:57:37.289027318",
+          "finished_at": "2026-11-04T13:12:38.450179537",
+          "duration_seconds": 901.161152219,
+          "first_height": 1208830583,
+          "last_height": 1208841890,
+          "max_sample_gap_seconds": 6.567649966,
+          "unique_heights": 11308,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.127547388,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 11308,
+          "mean_ms": 471.94168048125215,
+          "stdev_ms": 1003.4138795984682,
+          "p50_ms": 179.425064,
+          "p90_ms": 937.5176582000036,
+          "p95_ms": 1926.9117373499998,
+          "p99_ms": 5940.432391380003,
+          "min_ms": 116.977648,
+          "max_ms": 8888.035536
+        },
+        "apply_time_ms": {
+          "count": 11308,
+          "mean_ms": 43.23908052343474,
+          "stdev_ms": 73.24577730423233,
+          "p50_ms": 34.4559195,
+          "p90_ms": 85.90913830000001,
+          "p95_ms": 108.76488594999998,
+          "p99_ms": 167.73111157000022,
+          "min_ms": 0.124746,
+          "max_ms": 6486.524553,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1930,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793797958450179537
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1932,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/13",
+          "received_at": "2026-11-04T13:27:39.120057437",
+          "received_at_ns": 1793798859120057437
+        },
+        "age_seconds": 0.059342957,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T13:27:39.361958Z",
+      "measurement": {
+        "started_at": "2026-11-04T13:26:39.061166227",
+        "finished_at": "2026-11-04T13:27:39.056704950",
+        "duration_seconds": 59.995538723,
+        "first_height": 1208851693,
+        "last_height": 1208852427,
+        "max_sample_gap_seconds": 0.229689457,
+        "unique_heights": 735,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.004461277,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 735,
+        "mean_ms": 192.52878631564624,
+        "stdev_ms": 47.1047325893018,
+        "p50_ms": 176.888079,
+        "p90_ms": 232.6401664,
+        "p95_ms": 268.11723699999993,
+        "p99_ms": 360.7302067399998,
+        "min_ms": 122.09561,
+        "max_ms": 442.185478,
+        "over_accept_threshold_count": 460,
+        "over_accept_threshold_percent": 62.585034013605444,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 735,
+        "mean_ms": 36.52996095646259,
+        "stdev_ms": 29.743804042391105,
+        "p50_ms": 31.452664,
+        "p90_ms": 72.84038260000001,
+        "p95_ms": 90.06905849999995,
+        "p99_ms": 131.83171145999998,
+        "min_ms": 0.218323,
+        "max_ms": 222.587172,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T13:26:39.056705Z",
+          "finished_at": "2026-11-04T13:27:39.056705Z",
+          "start_ns": 1793798799056704950,
+          "end_ns": 1793798859056704950,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:26:39.061166227",
+          "finished_at": "2026-11-04T13:27:39.056704950",
+          "duration_seconds": 59.995538723,
+          "first_height": 1208851693,
+          "last_height": 1208852427,
+          "max_sample_gap_seconds": 0.229689457,
+          "unique_heights": 735,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.004461277,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 735,
+          "mean_ms": 192.52878631564624,
+          "stdev_ms": 47.1047325893018,
+          "p50_ms": 176.888079,
+          "p90_ms": 232.6401664,
+          "p95_ms": 268.11723699999993,
+          "p99_ms": 360.7302067399998,
+          "min_ms": 122.09561,
+          "max_ms": 442.185478,
+          "over_accept_threshold_count": 460,
+          "over_accept_threshold_percent": 62.585034013605444,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 735,
+          "mean_ms": 36.52996095646259,
+          "stdev_ms": 29.743804042391105,
+          "p50_ms": 31.452664,
+          "p90_ms": 72.84038260000001,
+          "p95_ms": 90.06905849999995,
+          "p99_ms": 131.83171145999998,
+          "min_ms": 0.218323,
+          "max_ms": 222.587172,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T13:12:38.450180Z",
+          "finished_at": "2026-11-04T13:27:39.056705Z",
+          "start_ns": 1793797958450179537,
+          "end_ns": 1793798859056704950,
+          "duration_seconds": 900.606525413,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:12:38.534252820",
+          "finished_at": "2026-11-04T13:27:39.056704950",
+          "duration_seconds": 900.52245213,
+          "first_height": 1208841891,
+          "last_height": 1208852427,
+          "max_sample_gap_seconds": 0.305113084,
+          "unique_heights": 10537,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.084073283,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 10537,
+          "mean_ms": 277.4612713253298,
+          "stdev_ms": 382.8473851118691,
+          "p50_ms": 190.19624,
+          "p90_ms": 310.40585999999996,
+          "p95_ms": 663.3460797999998,
+          "p99_ms": 2591.592231879998,
+          "min_ms": 118.313512,
+          "max_ms": 3068.495235
+        },
+        "apply_time_ms": {
+          "count": 10537,
+          "mean_ms": 41.01288380905381,
+          "stdev_ms": 35.48980315509063,
+          "p50_ms": 32.720554,
+          "p90_ms": 83.74504679999998,
+          "p95_ms": 108.30410359999989,
+          "p99_ms": 171.63938227999998,
+          "min_ms": 0.163609,
+          "max_ms": 297.933483,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1931,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793798859056704950
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "switch_peer",
+        "action_overridden": true
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1933,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/13",
+          "received_at": "2026-11-04T13:42:40.037069274",
+          "received_at_ns": 1793799760037069274
+        },
+        "age_seconds": -0.00021607,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T13:42:40.266945Z",
+      "measurement": {
+        "started_at": "2026-11-04T13:41:39.924480732",
+        "finished_at": "2026-11-04T13:42:39.923334426",
+        "duration_seconds": 59.998853694,
+        "first_height": 1208864201,
+        "last_height": 1208865021,
+        "max_sample_gap_seconds": 0.259219379,
+        "unique_heights": 821,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.001146306,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 821,
+        "mean_ms": 187.77102208891597,
+        "stdev_ms": 108.88549279523677,
+        "p50_ms": 158.193967,
+        "p90_ms": 212.978272,
+        "p95_ms": 406.242021,
+        "p99_ms": 748.1729737999999,
+        "min_ms": 119.603703,
+        "max_ms": 819.715412,
+        "over_accept_threshold_count": 286,
+        "over_accept_threshold_percent": 34.835566382460414,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 821,
+        "mean_ms": 35.86266047868453,
+        "stdev_ms": 29.564497622331412,
+        "p50_ms": 28.29051,
+        "p90_ms": 73.025477,
+        "p95_ms": 92.602711,
+        "p99_ms": 137.59276659999998,
+        "min_ms": 0.171575,
+        "max_ms": 252.83032,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T13:41:39.923334Z",
+          "finished_at": "2026-11-04T13:42:39.923334Z",
+          "start_ns": 1793799699923334426,
+          "end_ns": 1793799759923334426,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:41:39.924480732",
+          "finished_at": "2026-11-04T13:42:39.923334426",
+          "duration_seconds": 59.998853694,
+          "first_height": 1208864201,
+          "last_height": 1208865021,
+          "max_sample_gap_seconds": 0.259219379,
+          "unique_heights": 821,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.001146306,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 821,
+          "mean_ms": 187.77102208891597,
+          "stdev_ms": 108.88549279523677,
+          "p50_ms": 158.193967,
+          "p90_ms": 212.978272,
+          "p95_ms": 406.242021,
+          "p99_ms": 748.1729737999999,
+          "min_ms": 119.603703,
+          "max_ms": 819.715412,
+          "over_accept_threshold_count": 286,
+          "over_accept_threshold_percent": 34.835566382460414,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 821,
+          "mean_ms": 35.86266047868453,
+          "stdev_ms": 29.564497622331412,
+          "p50_ms": 28.29051,
+          "p90_ms": 73.025477,
+          "p95_ms": 92.602711,
+          "p99_ms": 137.59276659999998,
+          "min_ms": 0.171575,
+          "max_ms": 252.83032,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T13:27:39.056705Z",
+          "finished_at": "2026-11-04T13:42:39.923334Z",
+          "start_ns": 1793798859056704950,
+          "end_ns": 1793799759923334426,
+          "duration_seconds": 900.866629476,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:27:39.136040375",
+          "finished_at": "2026-11-04T13:42:39.923334426",
+          "duration_seconds": 900.787294051,
+          "first_height": 1208852428,
+          "last_height": 1208865021,
+          "max_sample_gap_seconds": 0.517737176,
+          "unique_heights": 12594,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.079335425,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12594,
+          "mean_ms": 10312.750601590995,
+          "stdev_ms": 13938.841811083412,
+          "p50_ms": 199.63622800000002,
+          "p90_ms": 33694.2159822,
+          "p95_ms": 36758.5128517,
+          "p99_ms": 37390.551002349996,
+          "min_ms": 119.139219,
+          "max_ms": 38007.723468
+        },
+        "apply_time_ms": {
+          "count": 12594,
+          "mean_ms": 48.93711266571383,
+          "stdev_ms": 45.091167670270615,
+          "p50_ms": 37.459356,
+          "p90_ms": 103.3063931,
+          "p95_ms": 135.56523195,
+          "p99_ms": 215.63380774999996,
+          "min_ms": 0.13845,
+          "max_ms": 502.555931,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1932,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793799759923334426
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1934,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/13",
+          "received_at": "2026-11-04T13:57:41.126052119",
+          "received_at_ns": 1793800661126052119
+        },
+        "age_seconds": 0.075290067,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T13:57:41.443039Z",
+      "measurement": {
+        "started_at": "2026-11-04T13:56:41.086786682",
+        "finished_at": "2026-11-04T13:57:41.079713465",
+        "duration_seconds": 59.992926783,
+        "first_height": 1208876995,
+        "last_height": 1208877853,
+        "max_sample_gap_seconds": 0.279580835,
+        "unique_heights": 859,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.007073217,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 859,
+        "mean_ms": 162.82952651571597,
+        "stdev_ms": 26.567441552093918,
+        "p50_ms": 156.379789,
+        "p90_ms": 179.04312040000002,
+        "p95_ms": 201.8257691999999,
+        "p99_ms": 287.00301609999985,
+        "min_ms": 120.134387,
+        "max_ms": 378.31829,
+        "over_accept_threshold_count": 220,
+        "over_accept_threshold_percent": 25.61117578579744,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 859,
+        "mean_ms": 32.183728380675205,
+        "stdev_ms": 25.183163527637657,
+        "p50_ms": 26.448516,
+        "p90_ms": 60.490903400000036,
+        "p95_ms": 77.9013392,
+        "p99_ms": 114.93861929999994,
+        "min_ms": 0.200475,
+        "max_ms": 276.482276,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T13:56:41.079714Z",
+          "finished_at": "2026-11-04T13:57:41.079714Z",
+          "start_ns": 1793800601079713465,
+          "end_ns": 1793800661079713465,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:56:41.086786682",
+          "finished_at": "2026-11-04T13:57:41.079713465",
+          "duration_seconds": 59.992926783,
+          "first_height": 1208876995,
+          "last_height": 1208877853,
+          "max_sample_gap_seconds": 0.279580835,
+          "unique_heights": 859,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.007073217,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 859,
+          "mean_ms": 162.82952651571597,
+          "stdev_ms": 26.567441552093918,
+          "p50_ms": 156.379789,
+          "p90_ms": 179.04312040000002,
+          "p95_ms": 201.8257691999999,
+          "p99_ms": 287.00301609999985,
+          "min_ms": 120.134387,
+          "max_ms": 378.31829,
+          "over_accept_threshold_count": 220,
+          "over_accept_threshold_percent": 25.61117578579744,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 859,
+          "mean_ms": 32.183728380675205,
+          "stdev_ms": 25.183163527637657,
+          "p50_ms": 26.448516,
+          "p90_ms": 60.490903400000036,
+          "p95_ms": 77.9013392,
+          "p99_ms": 114.93861929999994,
+          "min_ms": 0.200475,
+          "max_ms": 276.482276,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T13:42:39.923334Z",
+          "finished_at": "2026-11-04T13:57:41.079714Z",
+          "start_ns": 1793799759923334426,
+          "end_ns": 1793800661079713465,
+          "duration_seconds": 901.156379039,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:42:40.007064525",
+          "finished_at": "2026-11-04T13:57:41.079713465",
+          "duration_seconds": 901.07264894,
+          "first_height": 1208865022,
+          "last_height": 1208877853,
+          "max_sample_gap_seconds": 0.377483979,
+          "unique_heights": 12832,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.083730099,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12832,
+          "mean_ms": 184.3950178767924,
+          "stdev_ms": 105.81569435430707,
+          "p50_ms": 157.2777105,
+          "p90_ms": 217.97856799999997,
+          "p95_ms": 325.22080185,
+          "p99_ms": 781.4921658500023,
+          "min_ms": 119.921691,
+          "max_ms": 1184.547812
+        },
+        "apply_time_ms": {
+          "count": 12832,
+          "mean_ms": 34.05230765562656,
+          "stdev_ms": 28.992358890114893,
+          "p50_ms": 27.342372,
+          "p90_ms": 68.5608229,
+          "p95_ms": 87.95657729999998,
+          "p99_ms": 136.84252221000003,
+          "min_ms": 0.152336,
+          "max_ms": 371.160628,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1933,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793800661079713465
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1935,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "healthy",
+        "stable_block_window": true,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery",
+        "last_receipt": {
+          "path": "/home/ec2-user/hl/node/data/mempool_txs/hourly/20261104/14",
+          "received_at": "2026-11-04T14:12:41.981041384",
+          "received_at_ns": 1793801561981041384
+        },
+        "age_seconds": 0.003469577,
+        "current_session": true
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T14:12:42.220729Z",
+      "measurement": {
+        "started_at": "2026-11-04T14:11:41.892111159",
+        "finished_at": "2026-11-04T14:12:41.862063900",
+        "duration_seconds": 59.969952741,
+        "first_height": 1208889720,
+        "last_height": 1208890598,
+        "max_sample_gap_seconds": 0.192731767,
+        "unique_heights": 879,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.030047259,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 879,
+        "mean_ms": 164.98574409328782,
+        "stdev_ms": 25.3630567374504,
+        "p50_ms": 156.568057,
+        "p90_ms": 190.2876762000001,
+        "p95_ms": 221.39722039999995,
+        "p99_ms": 285.72953634000004,
+        "min_ms": 129.666026,
+        "max_ms": 312.082183,
+        "over_accept_threshold_count": 220,
+        "over_accept_threshold_percent": 25.028441410693972,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 879,
+        "mean_ms": 33.94149655403868,
+        "stdev_ms": 26.08710840750972,
+        "p50_ms": 27.414213,
+        "p90_ms": 65.97470720000001,
+        "p95_ms": 81.96027579999992,
+        "p99_ms": 130.00181370000007,
+        "min_ms": 0.170451,
+        "max_ms": 189.57661,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T14:11:41.862064Z",
+          "finished_at": "2026-11-04T14:12:41.862064Z",
+          "start_ns": 1793801501862063900,
+          "end_ns": 1793801561862063900,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T14:11:41.892111159",
+          "finished_at": "2026-11-04T14:12:41.862063900",
+          "duration_seconds": 59.969952741,
+          "first_height": 1208889720,
+          "last_height": 1208890598,
+          "max_sample_gap_seconds": 0.192731767,
+          "unique_heights": 879,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.030047259,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 879,
+          "mean_ms": 164.98574409328782,
+          "stdev_ms": 25.3630567374504,
+          "p50_ms": 156.568057,
+          "p90_ms": 190.2876762000001,
+          "p95_ms": 221.39722039999995,
+          "p99_ms": 285.72953634000004,
+          "min_ms": 129.666026,
+          "max_ms": 312.082183,
+          "over_accept_threshold_count": 220,
+          "over_accept_threshold_percent": 25.028441410693972,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 879,
+          "mean_ms": 33.94149655403868,
+          "stdev_ms": 26.08710840750972,
+          "p50_ms": 27.414213,
+          "p90_ms": 65.97470720000001,
+          "p95_ms": 81.96027579999992,
+          "p99_ms": 130.00181370000007,
+          "min_ms": 0.170451,
+          "max_ms": 189.57661,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T13:57:41.079714Z",
+          "finished_at": "2026-11-04T14:12:41.862064Z",
+          "start_ns": 1793800661079713465,
+          "end_ns": 1793801561862063900,
+          "duration_seconds": 900.782350435,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T13:57:41.103496105",
+          "finished_at": "2026-11-04T14:12:41.862063900",
+          "duration_seconds": 900.758567795,
+          "first_height": 1208877854,
+          "last_height": 1208890598,
+          "max_sample_gap_seconds": 1.224512848,
+          "unique_heights": 12745,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.02378264,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12745,
+          "mean_ms": 228.88388134185956,
+          "stdev_ms": 226.20695053783115,
+          "p50_ms": 158.064199,
+          "p90_ms": 350.0392526,
+          "p95_ms": 718.0400127999998,
+          "p99_ms": 1348.4717895599983,
+          "min_ms": 119.483472,
+          "max_ms": 1806.708641
+        },
+        "apply_time_ms": {
+          "count": 12745,
+          "mean_ms": 37.248126312514714,
+          "stdev_ms": 32.773476802992406,
+          "p50_ms": 30.039026,
+          "p90_ms": 74.0839904,
+          "p95_ms": 95.0786727999999,
+          "p99_ms": 149.64684491999995,
+          "min_ms": 0.150617,
+          "max_ms": 1220.97613,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1934,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793801561862063900
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1936,
+      "trigger": "hourly",
+      "decision": "accepted",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "deferred_until_stable",
+        "stable_block_window": false,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery"
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T14:27:43.367454Z",
+      "measurement": {
+        "started_at": "2026-11-04T14:26:42.993064146",
+        "finished_at": "2026-11-04T14:27:42.975124178",
+        "duration_seconds": 59.982060032,
+        "first_height": 1208902354,
+        "last_height": 1208903151,
+        "max_sample_gap_seconds": 0.368537502,
+        "unique_heights": 798,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.017939968,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 798,
+        "mean_ms": 202.10372724310778,
+        "stdev_ms": 147.0698884638747,
+        "p50_ms": 158.878511,
+        "p90_ms": 287.3163770000002,
+        "p95_ms": 433.1640933999999,
+        "p99_ms": 1050.2332370299991,
+        "min_ms": 122.968598,
+        "max_ms": 1464.050984,
+        "over_accept_threshold_count": 315,
+        "over_accept_threshold_percent": 39.473684210526315,
+        "over_fresh_deploy_threshold_count": 0,
+        "over_fresh_deploy_threshold_percent": 0.0
+      },
+      "apply_time_ms": {
+        "count": 798,
+        "mean_ms": 41.71416006265664,
+        "stdev_ms": 38.72270915379798,
+        "p50_ms": 33.595397,
+        "p90_ms": 81.65554490000002,
+        "p95_ms": 108.85580444999998,
+        "p99_ms": 193.8683876899997,
+        "min_ms": 0.167591,
+        "max_ms": 362.795934,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T14:26:42.975124Z",
+          "finished_at": "2026-11-04T14:27:42.975124Z",
+          "start_ns": 1793802402975124178,
+          "end_ns": 1793802462975124178,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T14:26:42.993064146",
+          "finished_at": "2026-11-04T14:27:42.975124178",
+          "duration_seconds": 59.982060032,
+          "first_height": 1208902354,
+          "last_height": 1208903151,
+          "max_sample_gap_seconds": 0.368537502,
+          "unique_heights": 798,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.017939968,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 798,
+          "mean_ms": 202.10372724310778,
+          "stdev_ms": 147.0698884638747,
+          "p50_ms": 158.878511,
+          "p90_ms": 287.3163770000002,
+          "p95_ms": 433.1640933999999,
+          "p99_ms": 1050.2332370299991,
+          "min_ms": 122.968598,
+          "max_ms": 1464.050984,
+          "over_accept_threshold_count": 315,
+          "over_accept_threshold_percent": 39.473684210526315,
+          "over_fresh_deploy_threshold_count": 0,
+          "over_fresh_deploy_threshold_percent": 0.0
+        },
+        "apply_time_ms": {
+          "count": 798,
+          "mean_ms": 41.71416006265664,
+          "stdev_ms": 38.72270915379798,
+          "p50_ms": 33.595397,
+          "p90_ms": 81.65554490000002,
+          "p95_ms": 108.85580444999998,
+          "p99_ms": 193.8683876899997,
+          "min_ms": 0.167591,
+          "max_ms": 362.795934,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T14:12:41.862064Z",
+          "finished_at": "2026-11-04T14:27:42.975124Z",
+          "start_ns": 1793801561862063900,
+          "end_ns": 1793802462975124178,
+          "duration_seconds": 901.113060278,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T14:12:41.926583418",
+          "finished_at": "2026-11-04T14:27:42.975124178",
+          "duration_seconds": 901.04854076,
+          "first_height": 1208890599,
+          "last_height": 1208903151,
+          "max_sample_gap_seconds": 0.606744247,
+          "unique_heights": 12553,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.064519518,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 12553,
+          "mean_ms": 193.8261266058313,
+          "stdev_ms": 195.6442872271758,
+          "p50_ms": 156.198427,
+          "p90_ms": 187.97184820000015,
+          "p95_ms": 289.78324719999995,
+          "p99_ms": 1353.156521959997,
+          "min_ms": 114.366085,
+          "max_ms": 2244.079216
+        },
+        "apply_time_ms": {
+          "count": 12553,
+          "mean_ms": 32.427298770732094,
+          "stdev_ms": 27.52897291879899,
+          "p50_ms": 25.798364,
+          "p90_ms": 63.13449020000002,
+          "p95_ms": 80.33151159999998,
+          "p99_ms": 132.96667691999986,
+          "min_ms": 0.143646,
+          "max_ms": 362.795934,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1935,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793802462975124178
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "accepted",
+        "latency_action": "keep_peer",
+        "action_overridden": false
+      },
+      "thresholds": {
+        "accept_p50_ms": 165.0,
+        "fresh_deploy_p50_ms": 30000.0
+      }
+    },
+    {
+      "sequence": 1937,
+      "trigger": "hourly",
+      "decision": "rejected",
+      "action": "keep_peer",
+      "mempool": {
+        "status": "deferred_until_stable",
+        "stable_block_window": false,
+        "stale_after_seconds": 30.0,
+        "stable_max_block_lag_seconds": 1.0,
+        "source": "/home/ec2-user/hl/node/data/mempool_txs/hourly",
+        "scope": "raw full-market nonempty bundles; not collector/strategy delivery"
+      },
+      "peer_ip": "13.196.40.155",
+      "session_event_id": "45cc13853fbd6fa6171b1c53b45a2e76",
+      "connected_at": "2026-11-04T09:38:40.916185278Z",
+      "container_id": "cd969fdd6236e34979a451f7fcd4c23655df3ef6cf40adc910b0b34abff816e2",
+      "evaluated_at": "2026-11-04T14:42:44.162673Z",
+      "measurement": {
+        "started_at": "2026-11-04T14:41:43.930972764",
+        "finished_at": "2026-11-04T14:42:43.854406825",
+        "duration_seconds": 59.923434061,
+        "first_height": 1208913409,
+        "last_height": 1208914227,
+        "max_sample_gap_seconds": 0.287548802,
+        "unique_heights": 819,
+        "duplicate_height_count": 0,
+        "missing_height_count": 0,
+        "leading_gap_seconds": 0.076565939,
+        "trailing_gap_seconds": 0.0
+      },
+      "node_ingress_ms": {
+        "count": 819,
+        "mean_ms": 118260.60247680341,
+        "stdev_ms": 951.0898672235046,
+        "p50_ms": 117966.582918,
+        "p90_ms": 119697.99325500001,
+        "p95_ms": 120130.6882635,
+        "p99_ms": 121125.6796419,
+        "min_ms": 116785.3039,
+        "max_ms": 121366.628293,
+        "over_accept_threshold_count": 819,
+        "over_accept_threshold_percent": 100.0,
+        "over_fresh_deploy_threshold_count": 819,
+        "over_fresh_deploy_threshold_percent": 100.0
+      },
+      "apply_time_ms": {
+        "count": 819,
+        "mean_ms": 69.67377281807082,
+        "stdev_ms": 46.95013774637251,
+        "p50_ms": 64.624943,
+        "p90_ms": 126.52749040000003,
+        "p95_ms": 153.0747412999998,
+        "p99_ms": 209.81240601999946,
+        "min_ms": 0.16356,
+        "max_ms": 286.254245,
+        "missing_count": 0
+      },
+      "recent_window": {
+        "window": {
+          "started_at": "2026-11-04T14:41:43.854407Z",
+          "finished_at": "2026-11-04T14:42:43.854407Z",
+          "start_ns": 1793803303854406825,
+          "end_ns": 1793803363854406825,
+          "duration_seconds": 60.0,
+          "start_inclusive": true,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T14:41:43.930972764",
+          "finished_at": "2026-11-04T14:42:43.854406825",
+          "duration_seconds": 59.923434061,
+          "first_height": 1208913409,
+          "last_height": 1208914227,
+          "max_sample_gap_seconds": 0.287548802,
+          "unique_heights": 819,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.076565939,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 819,
+          "mean_ms": 118260.60247680341,
+          "stdev_ms": 951.0898672235046,
+          "p50_ms": 117966.582918,
+          "p90_ms": 119697.99325500001,
+          "p95_ms": 120130.6882635,
+          "p99_ms": 121125.6796419,
+          "min_ms": 116785.3039,
+          "max_ms": 121366.628293,
+          "over_accept_threshold_count": 819,
+          "over_accept_threshold_percent": 100.0,
+          "over_fresh_deploy_threshold_count": 819,
+          "over_fresh_deploy_threshold_percent": 100.0
+        },
+        "apply_time_ms": {
+          "count": 819,
+          "mean_ms": 69.67377281807082,
+          "stdev_ms": 46.95013774637251,
+          "p50_ms": 64.624943,
+          "p90_ms": 126.52749040000003,
+          "p95_ms": 153.0747412999998,
+          "p99_ms": 209.81240601999946,
+          "min_ms": 0.16356,
+          "max_ms": 286.254245,
+          "missing_count": 0
+        }
+      },
+      "check_interval": {
+        "window": {
+          "started_at": "2026-11-04T14:27:42.975124Z",
+          "finished_at": "2026-11-04T14:42:43.854407Z",
+          "start_ns": 1793802462975124178,
+          "end_ns": 1793803363854406825,
+          "duration_seconds": 900.879282647,
+          "start_inclusive": false,
+          "end_inclusive": true
+        },
+        "measurement": {
+          "started_at": "2026-11-04T14:27:42.990959288",
+          "finished_at": "2026-11-04T14:42:43.854406825",
+          "duration_seconds": 900.863447537,
+          "first_height": 1208903152,
+          "last_height": 1208914227,
+          "max_sample_gap_seconds": 0.601606293,
+          "unique_heights": 11076,
+          "duplicate_height_count": 0,
+          "missing_height_count": 0,
+          "leading_gap_seconds": 0.01583511,
+          "trailing_gap_seconds": 0.0
+        },
+        "node_ingress_ms": {
+          "count": 11076,
+          "mean_ms": 77781.90879186259,
+          "stdev_ms": 47727.34007586174,
+          "p50_ms": 94008.203897,
+          "p90_ms": 126351.360051,
+          "p95_ms": 128277.509805,
+          "p99_ms": 129000.354391,
+          "min_ms": 120.339694,
+          "max_ms": 129367.452641
+        },
+        "apply_time_ms": {
+          "count": 11076,
+          "mean_ms": 73.51926809254243,
+          "stdev_ms": 54.530702652867355,
+          "p50_ms": 65.0404835,
+          "p90_ms": 144.90335399999998,
+          "p95_ms": 176.48554,
+          "p99_ms": 240.86477975000003,
+          "min_ms": 0.137425,
+          "max_ms": 599.836336,
+          "missing_count": 0
+        },
+        "boundary_source": "previous_check",
+        "previous_sequence": 1936,
+        "scope": "all_peer_sessions",
+        "data_cutoff_ns": 1793803363854406825
+      },
+      "peer_policy": {
+        "is_root_peer": true,
+        "mode": "measure_and_keep",
+        "latency_decision": "rejected",
+        "latency_action": "fresh_deploy",
         "action_overridden": true
       },
       "thresholds": {
