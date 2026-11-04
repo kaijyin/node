@@ -19,6 +19,7 @@ import argparse
 import calendar
 import fcntl
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -150,6 +151,13 @@ def env_int(name: str, default: int) -> int:
     return value
 
 
+def env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "1" if default else "0")
+    if raw not in {"0", "1"}:
+        raise GuardError(f"{name} must be 0 or 1")
+    return raw == "1"
+
+
 def load_root_peer_ips(path: Path) -> frozenset[str]:
     """Load the exact root peer allowlist used by the node gossip config."""
     try:
@@ -204,6 +212,12 @@ class GuardConfig:
     max_consensus_lag_seconds: float = 720.0
     fresh_deploy_cooldown_seconds: float = 900.0
     mempool_stale_seconds: float = 30.0
+    enforce_root_latency: bool = False
+    stability_p50_ms: Optional[float] = None
+    stability_seconds: float = 60.0
+    stability_timeout_seconds: float = 120.0
+    persist_rejections: bool = False
+    rejected_peers_path: Optional[Path] = None
 
     def __post_init__(self) -> None:
         if self.accept_mean_ms is not None and (
@@ -227,6 +241,13 @@ class GuardConfig:
             raise GuardError("fresh-deploy cooldown must be positive and finite")
         if not math.isfinite(self.mempool_stale_seconds) or self.mempool_stale_seconds <= 0:
             raise GuardError("mempool freshness threshold must be positive and finite")
+        for value in (self.stability_seconds, self.stability_timeout_seconds):
+            if not math.isfinite(value) or value <= 0:
+                raise GuardError("stability durations must be positive and finite")
+        if self.stability_p50_ms is not None and (
+            not math.isfinite(self.stability_p50_ms) or self.stability_p50_ms <= 0
+        ):
+            raise GuardError("stability P50 must be positive and finite")
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
@@ -290,6 +311,15 @@ class GuardConfig:
                 "HL_PEER_GUARD_FRESH_DEPLOY_COOLDOWN_SECONDS", 900.0
             ),
             mempool_stale_seconds=env_float("HL_PEER_GUARD_MEMPOOL_STALE_SECONDS", 30.0),
+            accept_p50_strict=env_bool("HL_PEER_GUARD_ACCEPT_P50_STRICT", False),
+            enforce_root_latency=env_bool("HL_PEER_GUARD_ENFORCE_ROOT_LATENCY", False),
+            stability_p50_ms=(env_float("HL_PEER_GUARD_STABILITY_P50_MS", 300.0)
+                if "HL_PEER_GUARD_STABILITY_P50_MS" in os.environ else None),
+            stability_seconds=env_float("HL_PEER_GUARD_STABILITY_SECONDS", 60.0),
+            stability_timeout_seconds=env_float("HL_PEER_GUARD_STABILITY_TIMEOUT_SECONDS", 120.0),
+            persist_rejections=env_bool("HL_PEER_GUARD_PERSIST_REJECTIONS", False),
+            rejected_peers_path=(Path(os.environ["HL_PEER_GUARD_REJECTED_PEERS_PATH"])
+                if "HL_PEER_GUARD_REJECTED_PEERS_PATH" in os.environ else None),
         )
 
 
@@ -937,14 +967,19 @@ class SummaryJournal:
                 "consensus_lag_applies_to_root_peers": True,
                 "gossip_config": str(self.config.gossip_config),
                 "root_peer_ips": sorted(self.config.root_peer_ips),
-                "root_peer_mode": "measure_and_keep",
+                "root_peer_mode": "latency_enforced" if self.config.enforce_root_latency or self.config.persist_rejections else "measure_and_keep",
+                "stability_p50_ms": self.config.stability_p50_ms,
+                "stability_seconds": self.config.stability_seconds,
+                "measurement_after_stability": self.config.stability_p50_ms is not None,
                 "mempool_stale_seconds": self.config.mempool_stale_seconds,
                 "mempool_failure_applies_to_root_peers": True,
                 "mempool_source": str(self.config.data_dir / "mempool_txs" / "hourly"),
                 "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
                 "warmup_only_after_fresh_deploy": True,
-                "retry_after_rejection": True,
+                "retry_after_rejection": not self.config.persist_rejections,
+                "persistent_rejections": self.config.persist_rejections,
+                "rejected_peers_path": str(self.config.rejected_peers_path or self.config.summary_dir / "rejected_peers.json"),
             },
             "observation_count": len(self.observations),
             "accepted_count": accepted,
@@ -964,6 +999,104 @@ class SummaryJournal:
             self.json_path,
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
         )
+
+
+class RejectedPeerStore:
+    """An append-only decision ledger. Successful checks and restarts never clear it."""
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        try:
+            self.value = json.loads(path.read_text())
+        except FileNotFoundError:
+            self.value = {"schema_version": 1, "policy": "reject_until_explicitly_removed", "peers": {}}
+        if (not isinstance(self.value, dict) or self.value.get("schema_version") != 1
+                or not isinstance(self.value.get("peers"), dict)):
+            raise GuardError(f"invalid rejected-peer ledger: {path}")
+        for peer, entry in self.value["peers"].items():
+            if (str(ipaddress.IPv4Address(peer)) != peer or not isinstance(entry, dict)
+                    or not isinstance(entry.get("results"), dict)):
+                raise GuardError(f"invalid rejected-peer entry: {peer}")
+
+    @property
+    def peers(self) -> frozenset[str]:
+        return frozenset(self.value["peers"])
+
+    def reject(self, peer: str, reason: str, evidence: Dict[str, Any]) -> bool:
+        peer = str(ipaddress.IPv4Address(peer))
+        payload = {"reason": reason, "evidence": evidence}
+        key = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        previous = self.value["peers"].get(peer)
+        if previous is not None and key in previous["results"]:
+            return False
+        now = utc_iso()
+        entry = self.value["peers"].setdefault(peer,
+            {"first_rejected_at": now, "results": {}})
+        entry["last_recorded_at"] = now
+        entry["results"][key] = payload
+        self.value["updated_at"] = now
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=self.path.name+".", dir=self.path.parent)
+        try:
+            with os.fdopen(descriptor, "w") as output:
+                json.dump(self.value, output, indent=2, sort_keys=True)
+                output.write("\n")
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path)
+            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return True
+
+
+def failed_bootstrap_attempts(output: str) -> Dict[str, List[Dict[str, Any]]]:
+    """Completed native connection attempts, before a successful ABCI greeting.
+
+    TCP connection refusal, one early EOF, and an unfinished attempt are not
+    completed tests. Keep the node's terminal stream-timeout evidence instead.
+    """
+    events = []
+    for line in output.splitlines():
+        match = re.match(r"^(\S+)\s+(.*)$", line)
+        if not match:
+            continue
+        try:
+            observed_ns = parse_utc_ns(match[1])
+        except (ValueError, GuardError):
+            continue
+        events.append((observed_ns, match[2]))
+    starts: Dict[str, int] = {}
+    failures: Dict[str, List[Dict[str, Any]]] = {}
+    for observed_ns, message in sorted(events):
+        greeting = PEER_GREETING_RE.search(message)
+        if greeting and greeting[1] == "true":
+            starts.pop(greeting[2], None)
+            failures.pop(greeting[2], None)
+            continue
+        started = re.search(r" connecting to peer: Ip\(([0-9.]+)\)", message)
+        if started:
+            starts[started[1]] = observed_ns
+            continue
+        failed = re.search(r" abci_stream from ([0-9.]+) timed out:", message)
+        if not failed or failed[1] not in starts:
+            continue
+        peer = failed[1]
+        began_ns = starts.pop(peer)
+        if observed_ns <= began_ns:
+            continue
+        try:
+            ipaddress.IPv4Address(peer)
+        except ValueError:
+            continue
+        failures.setdefault(peer, []).append({"started_at": utc_iso(began_ns),
+            "finished_at": utc_iso(observed_ns),
+            "duration_seconds": (observed_ns-began_ns)/NS_PER_SECOND})
+    return failures
 
 
 class NodeNetwork:
@@ -1035,6 +1168,47 @@ class NodeNetwork:
 
     def invalidate_identity(self) -> None:
         self._cached_identity = None
+        self._rejected_rules_key = None
+
+    def enforce_rejected_peers(self, peers: Iterable[str]) -> None:
+        """Persist rejection of TCP/4001 on this Compose bridge across node recreation.
+
+        Only this bridge's forwarded block-stream traffic is matched. Discovery
+        on 4002, host traffic, and unrelated Docker bridges are unaffected.
+        Rules are never flushed on stop, success, or a smaller input set.
+        """
+        peers = frozenset(str(ipaddress.IPv4Address(peer)) for peer in peers)
+        if not peers:
+            return
+        container_id, _ = self.node_identity()
+        key = (container_id, peers)
+        if getattr(self, "_rejected_rules_key", None) == key:
+            return
+        container = json.loads(self._run(self.docker_prefix + ["inspect", container_id]).stdout)[0]
+        networks = container["NetworkSettings"]["Networks"]
+        if len(networks) != 1:
+            raise GuardError("rejected-peer rules require exactly one node Docker network")
+        network_id = next(iter(networks.values()))["NetworkID"]
+        network = json.loads(self._run(self.docker_prefix + ["network", "inspect", network_id]).stdout)[0]
+        if network.get("Driver") != "bridge" or network.get("Name") == "bridge":
+            raise GuardError("refusing rejected-peer rules on a shared/default Docker network")
+        bridge = (network.get("Options") or {}).get("com.docker.network.bridge.name", "br-"+network["Id"][:12])
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", bridge):
+            raise GuardError(f"invalid node bridge: {bridge}")
+        chain = "HL_PG_REJECTED"
+        prefix = self.host_prefix + ["iptables", "-w", "10"]
+        created = self._run(prefix + ["-N", chain], check=False)
+        if created.returncode:
+            self._run(prefix + ["-S", chain])
+        for peer in sorted(peers):
+            rule = ["-d", peer+"/32", "-p", "tcp", "-j", "REJECT", "--reject-with", "tcp-reset"]
+            if self._run(prefix + ["-C", chain] + rule, check=False).returncode:
+                self._run(prefix + ["-A", chain] + rule)
+        hook = ["-i", bridge, "-p", "tcp", "--dport", "4001", "-j", chain]
+        if self._run(prefix + ["-C", "DOCKER-USER"] + hook, check=False).returncode:
+            self._run(prefix + ["-I", "DOCKER-USER", "1"] + hook)
+        self._rejected_rules_key = key
+        log(f"enforcing {len(peers)} persistent rejected peers on {bridge} outbound TCP/4001")
 
     def peer_ip(self, node_pid: int) -> Optional[str]:
         command = self.host_prefix + [
@@ -1062,6 +1236,11 @@ class NodeNetwork:
         if len(peers) > 1:
             raise GuardError(f"multiple outbound ABCI peers are established: {sorted(peers)}")
         return next(iter(peers), None)
+
+    def bootstrap_failures(self) -> Tuple[str, Dict[str, List[Dict[str, Any]]]]:
+        container_id, _ = self.node_identity()
+        result = self._run(self.docker_prefix + ["logs", "--tail", "12000", container_id])
+        return container_id, failed_bootstrap_attempts(result.stdout+"\n"+result.stderr)
 
     def close_peer(self, expected_ip: str) -> bool:
         _, node_pid = self.node_identity()
@@ -1138,6 +1317,82 @@ class PeerGuard:
         self.session_dir = config.data_dir / "node_abci_peer_sessions"
         self.journal = SummaryJournal(config.summary_dir, config)
         self.network = NodeNetwork(config.compose_file)
+        self.rejections = (RejectedPeerStore(config.rejected_peers_path or config.summary_dir / "rejected_peers.json")
+                           if config.persist_rejections else None)
+
+    def enforce_rejections(self) -> int:
+        if self.config.persist_rejections:
+            self.network.enforce_rejected_peers(self.rejections.peers)
+        return 0
+
+    def remember_rejected_observation(self, record: Dict[str, Any]) -> bool:
+        if not self.config.persist_rejections or record.get("decision") != "rejected" or record.get("action") != "switch_peer":
+            return False
+        measured = record.get("measurement") or {}
+        stats = record.get("node_ingress_ms") or {}
+        p50 = stats.get("p50_ms")
+        # Import only a completed continuous test, not a local outage/redeploy
+        # decision or an interrupted sample from another controller.
+        if (not isinstance(p50, (float, int)) or not math.isfinite(p50) or p50 < 0
+                or measured.get("duration_seconds", 0) < self.config.measurement_seconds-1
+                or measured.get("duration_seconds", 0) > self.config.measurement_seconds+1
+                or stats.get("count", 0) < self.config.minimum_samples
+                or measured.get("missing_height_count") != 0
+                or measured.get("duplicate_height_count") != 0):
+            return False
+        latency_failed = (p50 >= self.config.accept_p50_ms if self.config.accept_p50_strict
+                          else p50 > self.config.accept_p50_ms)
+        if self.config.accept_mean_ms is not None:
+            mean = stats.get("mean_ms")
+            latency_failed |= (isinstance(mean, (float, int)) and math.isfinite(mean)
+                               and mean >= self.config.accept_mean_ms)
+        mempool_status = record.get("mempool", {}).get("status")
+        mempool_failed = (mempool_status in {"missing", "stale"}
+            or (self.config.stability_p50_ms is not None and mempool_status not in {None, "healthy"}))
+        if not latency_failed and not mempool_failed:
+            return False
+        reason = "latency_and_mempool_failed" if latency_failed and mempool_failed else "latency_failed" if latency_failed else "mempool_failed"
+        evidence = {key: record.get(key) for key in ("peer_ip", "evaluated_at", "container_id", "session_event_id",
+                    "measurement", "node_ingress_ms", "mempool", "thresholds", "stability", "origin")}
+        changed = self.rejections.reject(record["peer_ip"], reason, evidence)
+        if changed:
+            log(f"permanently rejected peer {record['peer_ip']}: {reason}, P50={p50:.3f}ms; no automatic retest")
+        return changed
+
+    def remember_failed_session(self, context: PeerContext, reason: str, **details: Any) -> None:
+        if not self.config.persist_rejections:
+            return
+        evidence = {"peer_ip": context.peer_ip, "session_event_id": context.session.event_id,
+                    "container_id": context.container_id, "evaluated_at": utc_iso(), **details}
+        self.rejections.reject(context.peer_ip, reason, evidence)
+        log(f"permanently rejected peer {context.peer_ip}: {reason}; no automatic retest")
+        self.enforce_rejections()
+
+    def remember_bootstrap_failures(self) -> None:
+        if not self.config.persist_rejections:
+            return
+        container_id, failures = self.network.bootstrap_failures()
+        if self.network.node_identity()[0] != container_id:
+            return
+        changed = False
+        for peer, attempts in failures.items():
+            if peer in self.rejections.peers:
+                continue
+            # Require repeated completed attempts totaling the existing 120s
+            # stability budget. Do not blacklist a peer from one brief EOF.
+            completed = [attempt for attempt in attempts if attempt["duration_seconds"] >= 60]
+            duration = sum(attempt["duration_seconds"] for attempt in completed)
+            if len(completed) < 2 or duration < self.config.stability_timeout_seconds:
+                continue
+            changed |= self.rejections.reject(peer, "bootstrap_stream_timeout", {
+                "peer_ip": peer, "container_id": container_id, "evaluated_at": utc_iso(),
+                "source": "current_node_container_native_abci_stream_attempts",
+                "attempts": completed, "total_failure_seconds": duration,
+                "required_failure_seconds": self.config.stability_timeout_seconds})
+            log(f"permanently rejected bootstrap peer {peer}: {len(completed)} completed "
+                f"stream failures, {duration:.1f}s total; no automatic retest")
+        if changed:
+            self.enforce_rejections()
 
     def mempool_health(self, context: PeerContext, blocks: Sequence[FastBlock]) -> Dict[str, Any]:
         now_ns = time.time_ns()
@@ -1150,7 +1405,10 @@ class PeerGuard:
             and blocks[-1].begin_ns - blocks[0].begin_ns >= window_ns - gap_ns
             and -2 * NS_PER_SECOND <= now_ns - blocks[-1].begin_ns <= fresh_ns
             # Do not blame absent pending data while still applying old blocks.
-            and all(0 <= b.ingress_ns <= min(fresh_ns, NS_PER_SECOND) for b in blocks)
+            and (all(b.ingress_ns >= 0 for b in blocks)
+                 and statistics.median(b.ingress_ns for b in blocks) / NS_PER_MILLISECOND <= self.config.stability_p50_ms
+                 if self.config.stability_p50_ms is not None
+                 else all(0 <= b.ingress_ns <= min(fresh_ns, NS_PER_SECOND) for b in blocks))
             and all(b.height == a.height + 1 and 0 < b.begin_ns - a.begin_ns <= gap_ns
                     for a, b in zip(blocks, blocks[1:]))
         )
@@ -1276,6 +1534,7 @@ class PeerGuard:
         self, deadline: float, minimum_connected_at_ns: int = 0
     ) -> PeerContext:
         peer_deadline = min(deadline, time.monotonic() + self.config.peer_wait_seconds)
+        next_bootstrap_check = 0.0
         while time.monotonic() < peer_deadline:
             self.raise_if_consensus_lagged()
             context = self.current_context()
@@ -1284,6 +1543,9 @@ class PeerGuard:
                 and context.session.connected_at_ns >= minimum_connected_at_ns
             ):
                 return context
+            if self.config.persist_rejections and time.monotonic() >= next_bootstrap_check:
+                self.remember_bootstrap_failures()
+                next_bootstrap_check = time.monotonic() + 30.0
             time.sleep(self.config.poll_seconds)
         raise GuardError("no recorded live ABCI peer appeared before the peer timeout")
 
@@ -1336,19 +1598,24 @@ class PeerGuard:
     def wait_for_measurement(
         self, context: PeerContext, deadline: float
     ) -> Optional[List[FastBlock]]:
+        stable_since = None
+        if self.config.stability_p50_ms is not None:
+            stable_since = self.wait_for_stability(context, deadline)
+            if stable_since is None:
+                return None
         settle_seconds = (
             self.config.measurement_seconds
             if self.config.accept_mean_ms is not None else 0.0
         )
-        measurement_deadline = min(
-            deadline,
-            time.monotonic()
+        complete_window_deadline = (time.monotonic()
             + settle_seconds
             + self.config.measurement_seconds
-            + self.config.measurement_grace_seconds,
-        )
+            + self.config.measurement_grace_seconds)
+        measurement_deadline = min(deadline, complete_window_deadline)
         next_status = 0.0
         lower_ns = context.session.first_begin_ns
+        if stable_since is not None:
+            lower_ns = max(lower_ns, stable_since)
         if self.config.accept_mean_ms is not None:
             # The optional initial mean gate evaluates a full window after one
             # window of settling. Budget time for both; keep all measured samples.
@@ -1396,10 +1663,73 @@ class PeerGuard:
                 )
                 next_status = time.monotonic() + 30.0
             time.sleep(self.config.poll_seconds)
+        if self.config.stability_p50_ms is not None:
+            if self.config.persist_rejections:
+                if not self.context_is_current(context):
+                    return None
+                if measurement_deadline == complete_window_deadline:
+                    self.remember_failed_session(context, "continuous_measurement_timeout",
+                        measurement_seconds=self.config.measurement_seconds)
+            log(f"{context.peer_ip} did not complete the post-stability window; selecting another peer")
+            self.switch_peer(expected_ip=context.peer_ip)
+            return None
         raise GuardError(
             f"{context.peer_ip} did not produce a continuous "
             f"{self.config.measurement_seconds:g}s measurement window"
         )
+
+    def wait_for_stability(self, context: PeerContext, deadline: float) -> Optional[int]:
+        """Require a complete fresh minute, then start a separate full sample."""
+        duration = self.config.stability_seconds
+        stability_deadline = time.monotonic() + self.config.stability_timeout_seconds
+        stop = min(deadline, stability_deadline)
+        minimum = max(1, math.ceil(self.config.minimum_samples * duration / self.config.measurement_seconds))
+        last_sample = None
+        while time.monotonic() < stop:
+            self.raise_if_consensus_lagged()
+            if not self.context_is_current(context):
+                return None
+            now = time.time_ns()
+            lower = max(context.session.first_begin_ns,
+                now - round((duration + self.config.max_sample_gap_seconds + self.config.sample_freshness_seconds) * NS_PER_SECOND))
+            rows = load_blocks_since(self.fast_block_dir, lower, now)
+            window = exact_trailing_window(rows, duration)
+            last_sample = {"count": len(rows), "p50_ms": statistics.median(row.ingress_ns for row in rows)/NS_PER_MILLISECOND if rows else None}
+            if window is not None:
+                cutoff = window[-1].begin_ns - round(duration * NS_PER_SECOND)
+                continuous = all(b.height == a.height + 1 and 0 < b.begin_ns - a.begin_ns <= self.config.max_sample_gap_seconds * NS_PER_SECOND
+                                 for a, b in zip(window, window[1:]))
+                window = [row for row in window if row.begin_ns >= cutoff]
+                if (len(window) >= minimum and continuous and self.fresh(window[-1])
+                        and all(row.ingress_ns >= 0 for row in window)):
+                    p50 = statistics.median(row.ingress_ns for row in window) / NS_PER_MILLISECOND
+                    if p50 <= self.config.stability_p50_ms:
+                        started_ns = time.time_ns()
+                        self._stability_record = {
+                            "peer_ip": context.peer_ip, "session_event_id": context.session.event_id,
+                            "container_id": context.container_id,
+                            "stability_seconds": duration, "p50_ms": p50, "count": len(window),
+                            "measurement_started_ns": started_ns,
+                            "measurement_started_at": utc_iso(started_ns),
+                            "measurement_seconds": self.config.measurement_seconds,
+                        }
+                        atomic_write(self.config.summary_dir / "stability.json",
+                            json.dumps(self._stability_record, indent=2) + "\n")
+                        log(f"peer {context.peer_ip} stable {duration:g}s P50={p50:.3f}ms; "
+                            f"starting a new complete {self.config.measurement_seconds:g}s measurement")
+                        self._enforce_consensus_lag = True
+                        return started_ns
+            time.sleep(self.config.poll_seconds)
+        if self.config.persist_rejections:
+            if not self.context_is_current(context):
+                return None
+            if stop == stability_deadline:
+                self.remember_failed_session(context, "stability_timeout",
+                    stability_seconds=duration, stability_p50_ms=self.config.stability_p50_ms,
+                    timeout_seconds=self.config.stability_timeout_seconds, last_sample=last_sample)
+        log(f"peer {context.peer_ip} failed the stability gate; selecting another peer")
+        self.switch_peer(expected_ip=context.peer_ip)
+        return None
 
     def distribution_windows(
         self, blocks: Sequence[FastBlock], *, end_ns: Optional[int] = None
@@ -1482,12 +1812,14 @@ class PeerGuard:
 
         is_root_peer = context.peer_ip in self.config.root_peer_ips
         decision = latency_decision
-        if is_root_peer:
+        keep_root = is_root_peer and not (self.config.enforce_root_latency or self.config.persist_rejections)
+        if keep_root:
             action = "keep_peer"
         else:
             action = latency_action
         mempool = self.mempool_health(context, blocks)
-        mempool_failed = mempool["status"] in {"missing", "stale"}
+        mempool_failed = (mempool["status"] in {"missing", "stale"}
+            or (self.config.stability_p50_ms is not None and mempool["status"] != "healthy"))
         if mempool_failed:
             # Root retention is only a latency exemption. A stable node with no
             # actual pending bundles must rotate too, without a fresh deploy.
@@ -1510,10 +1842,10 @@ class PeerGuard:
             **windows,
             "peer_policy": {
                 "is_root_peer": is_root_peer,
-                "mode": "measure_and_keep" if is_root_peer else "latency_enforced",
+                "mode": "measure_and_keep" if keep_root else "latency_enforced",
                 "latency_decision": latency_decision,
                 "latency_action": latency_action,
-                "action_overridden": is_root_peer and not mempool_failed and latency_action != "keep_peer",
+                "action_overridden": keep_root and not mempool_failed and latency_action != "keep_peer",
             },
             "thresholds": {
                 "accept_p50_ms": self.config.accept_p50_ms,
@@ -1522,6 +1854,8 @@ class PeerGuard:
         }
         if self.config.accept_p50_strict:
             record["thresholds"]["accept_p50_comparison"] = "<"
+        if self.config.stability_p50_ms is not None:
+            record["stability"] = getattr(self, "_stability_record", None)
         if self.config.accept_mean_ms is not None:
             record["thresholds"].update(
                 accept_mean_ms=self.config.accept_mean_ms, accept_mean_comparison="<",
@@ -1531,7 +1865,10 @@ class PeerGuard:
             record["thresholds"]["fresh_deploy_enabled"] = False
         if excluded_peer_ip is not None:
             record["selection"] = {"excluded_peer_ip": excluded_peer_ip}
-        return self.journal.append(record)
+        record = self.journal.append(record)
+        if self.remember_rejected_observation(record):
+            self.enforce_rejections()
+        return record
 
     def run_fresh_deploy(self, deadline: float, reason: Optional[str] = None) -> None:
         script = self.config.deploy_script
@@ -1571,6 +1908,7 @@ class PeerGuard:
                 f"fresh deployment exited with status {result.returncode}"
             )
         self.network.invalidate_identity()
+        self.enforce_rejections()
         log("full fresh deployment completed; starting the fresh-deploy warm-up")
 
     def switch_peer(self, expected_ip: Optional[str] = None) -> Tuple[int, Optional[str]]:
@@ -1628,12 +1966,18 @@ class PeerGuard:
             self.raise_if_consensus_lagged()
             context = self.wait_for_context(overall_deadline, minimum_connected_ns)
             minimum_connected_ns = 0
+            if self.config.persist_rejections and context.peer_ip in self.rejections.peers:
+                log(f"skipping permanently rejected peer {context.peer_ip} immediately; no warm-up or measurement")
+                self.enforce_rejections()
+                minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
+                time.sleep(self.config.poll_seconds)
+                continue
             if context.peer_ip == excluded_peer_ip:
                 log(f"starting IP {excluded_peer_ip} reconnected; switching again without measuring it")
                 minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
                 time.sleep(self.config.poll_seconds)
                 continue
-            if warmup_required:
+            if warmup_required and self.config.stability_p50_ms is None:
                 if not self.wait_for_warmup(context, overall_deadline):
                     log(
                         f"peer changed during fresh-deploy warm-up for "
@@ -1732,12 +2076,20 @@ class PeerGuard:
         require_different_ip: bool = False,
     ) -> int:
         overall_deadline = time.monotonic() + self.config.check_timeout_seconds
+        if self.config.persist_rejections:
+            for record in self.journal.observations:
+                self.remember_rejected_observation(record)
+            self.enforce_rejections()
         self._enforce_consensus_lag = not initial
         if not initial and not force_switch:
             remaining = self.fresh_deploy_cooldown_remaining()
             if remaining > 0:
-                log(f"fresh deployment completed recently; allowing {remaining:.0f}s more catch-up")
-                return 0
+                if self.config.stability_p50_ms is None:
+                    log(f"fresh deployment completed recently; allowing {remaining:.0f}s more catch-up")
+                    return 0
+                # The explicit stability gate proves recovery before enforcing
+                # lag again; do not spend the cooldown idle without measuring.
+                self._enforce_consensus_lag = False
         try:
             return self._hourly_check(
                 initial=initial, force_switch=force_switch,
@@ -1755,6 +2107,9 @@ class PeerGuard:
                 ),
             )
             self.mark_fresh_deploy_completed()
+            if self.config.stability_p50_ms is not None:
+                self._enforce_consensus_lag = False
+                return self._hourly_check(overall_deadline=overall_deadline)
             return 0
 
     def status(self) -> int:
@@ -1768,7 +2123,13 @@ class PeerGuard:
             "session_event_id": None if context is None else context.session.event_id,
             "gossip_config": str(self.config.gossip_config),
             "root_peer_ips": sorted(self.config.root_peer_ips),
-            "root_peer_mode": "measure_and_keep",
+            "root_peer_mode": "latency_enforced" if self.config.enforce_root_latency or self.config.persist_rejections else "measure_and_keep",
+            "persistent_rejections": self.config.persist_rejections,
+            "rejected_peer_count": len(self.rejections.peers) if self.config.persist_rejections else 0,
+            "rejected_peers_path": str(self.config.rejected_peers_path or self.config.summary_dir / "rejected_peers.json"),
+            "accept_p50_comparison": "<" if self.config.accept_p50_strict else "<=",
+            "stability_p50_ms": self.config.stability_p50_ms,
+            "stability_seconds": self.config.stability_seconds,
             "mempool_stale_seconds": self.config.mempool_stale_seconds,
             "mempool_failure_applies_to_root_peers": True,
             "warmup_seconds": self.config.warmup_seconds,
@@ -1866,7 +2227,7 @@ def record_peer_sessions() -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("hourly", "status", "record"))
+    parser.add_argument("command", choices=("hourly", "status", "record", "enforce-rejections"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--initial",
@@ -1930,14 +2291,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:
             flags = fcntl.LOCK_EX
-            if args.command == "hourly" and not args.initial:
+            if args.command in {"hourly", "enforce-rejections"} and not args.initial:
                 flags |= fcntl.LOCK_NB
             try:
                 fcntl.flock(descriptor, flags)
             except BlockingIOError:
                 if args.force_switch:
                     raise GuardError("a peer_guard check is already active; no manual switch was performed")
-                log("hourly check skipped because another peer check is active")
+                log(f"{args.command} check skipped because another peer check is active")
                 return 0
             guard = PeerGuard(config)
             if args.command == "hourly":
@@ -1945,7 +2306,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     initial=args.initial, force_switch=args.force_switch,
                     require_different_ip=args.different_ip,
                 )
-            return int(getattr(guard, args.command)())
+            return int(getattr(guard, args.command.replace("-", "_"))())
         finally:
             os.close(descriptor)
     except (GuardError, OSError, ValueError) as exc:

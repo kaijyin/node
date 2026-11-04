@@ -26,8 +26,10 @@ from peer_guard import (
     PeerSession,
     PeerSessionJournal,
     PeerSessionRecorder,
+    RejectedPeerStore,
     SummaryJournal,
     exact_trailing_window,
+    failed_bootstrap_attempts,
     load_blocks_since,
     load_root_peer_ips,
     latest_mempool_receipt,
@@ -139,6 +141,329 @@ class TimerConfigurationTest(unittest.TestCase):
         self.assertEqual(unit["Timer"]["OnUnitActiveSec"], "15min")
         self.assertEqual(unit["Timer"]["AccuracySec"], "1s")
         self.assertEqual(unit["Timer"]["Unit"], "hyperliquid-peer-guard.service")
+
+
+class StablePeerPolicyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.guard = PeerGuard(replace(config(Path(self.tmp.name)),
+            accept_p50_ms=160, accept_p50_strict=True,
+            enforce_root_latency=True, stability_p50_ms=300))
+        self.context = PeerGuardFlowTest.context("1.1.1.1", "stable-session")
+
+    def test_environment_enables_strict_root_and_stability_policy(self) -> None:
+        path = Path(self.tmp.name) / "gossip.json"
+        path.write_text(json.dumps({"root_node_ips": [{"Ip": "1.1.1.1"}]}))
+        with patch.dict(os.environ, {"HL_GOSSIP_CONFIG": str(path)}, clear=True):
+            defaults = GuardConfig.from_environment()
+            self.assertFalse(defaults.enforce_root_latency)
+            self.assertFalse(defaults.accept_p50_strict)
+            self.assertIsNone(defaults.stability_p50_ms)
+            with patch.dict(os.environ, {
+                "HL_PEER_GUARD_ACCEPT_P50_STRICT": "1",
+                "HL_PEER_GUARD_ENFORCE_ROOT_LATENCY": "1",
+                "HL_PEER_GUARD_STABILITY_P50_MS": "300",
+                "HL_PEER_GUARD_MEASUREMENT_SECONDS": "900",
+            }):
+                settings = GuardConfig.from_environment()
+                self.assertTrue(settings.accept_p50_strict)
+                self.assertTrue(settings.enforce_root_latency)
+                self.assertEqual(settings.stability_p50_ms, 300)
+                self.assertEqual(settings.measurement_seconds, 900)
+
+    def test_root_is_rejected_at_exact_target_and_kept_below_it(self) -> None:
+        self.guard.config = replace(self.guard.config, root_peer_ips=frozenset({"1.1.1.1"}))
+        self.guard.mempool_health = Mock(return_value={"status": "healthy"})
+        for latency, action in [(160, "switch_peer"), (159.999, "keep_peer")]:
+            result = self.guard.observation("hourly", self.context,
+                [block(i, latency, i+1) for i in range(61)])
+            self.assertEqual(result["action"], action)
+            self.assertFalse(result["peer_policy"]["action_overridden"])
+
+    def test_stability_requires_a_complete_fresh_continuous_minute(self) -> None:
+        rows = [block(i, 300, i+1) for i in range(61)]
+        cases = [rows[:-1], rows[:30]+rows[31:], rows[:30]+[rows[29]]+rows[30:],
+                 [replace(b, ingress_ns=300_000_001) for b in rows], rows]
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.switch_peer = Mock()
+        with patch("peer_guard.load_blocks_since", side_effect=cases) as read, \
+                patch("peer_guard.time.time_ns", return_value=rows[-1].begin_ns), \
+                patch("peer_guard.time.sleep"):
+            started = self.guard.wait_for_stability(self.context, time.monotonic()+5)
+        self.assertEqual(started, rows[-1].begin_ns)
+        self.assertEqual(read.call_count, len(cases))
+        self.guard.switch_peer.assert_not_called()
+
+    def test_stability_timeout_switches_without_fresh_deploy(self) -> None:
+        self.guard.switch_peer = Mock()
+        with patch("peer_guard.time.monotonic", side_effect=[0, 121]):
+            self.assertIsNone(self.guard.wait_for_stability(self.context, 1000))
+        self.guard.switch_peer.assert_called_once_with(expected_ip="1.1.1.1")
+
+    def test_full_fifteen_minutes_start_after_stability_and_keep_spikes(self) -> None:
+        self.guard.config = replace(self.guard.config, measurement_seconds=900, minimum_samples=900)
+        rows = [block(i, 2500 if i == 750 else 150, i+1) for i in range(961)]
+        write_blocks(self.guard.fast_block_dir, rows)
+        self.guard.wait_for_stability = Mock(return_value=rows[60].begin_ns)
+        self.guard.context_is_current = Mock(return_value=True)
+        with patch("peer_guard.time.time_ns", return_value=rows[-1].begin_ns):
+            result = self.guard.wait_for_measurement(self.context, time.monotonic()+5)
+        self.assertEqual(len(result), 901)
+        self.assertEqual(result[0].begin_ns, rows[60].begin_ns)
+        self.assertEqual(result[-1].begin_ns-result[0].begin_ns, 900_000_000_000)
+        self.assertEqual([b.ingress_ns for b in result if b.height == rows[750].height], [2_500_000_000])
+
+    def test_stability_mode_requires_confirmed_mempool(self) -> None:
+        self.guard.mempool_health = Mock(return_value={"status": "deferred_until_stable"})
+        result = self.guard.observation("hourly", self.context,
+            [block(i, 100, i+1) for i in range(61)])
+        self.assertEqual(result["decision"], "rejected")
+        self.assertEqual(result["action"], "switch_peer")
+
+    def test_successful_recovery_enters_stability_without_idle_cooldown(self) -> None:
+        self.guard.fresh_deploy_cooldown_remaining = Mock(return_value=800)
+        self.guard._hourly_check = Mock(return_value=0)
+        self.assertEqual(self.guard.hourly(), 0)
+        self.guard._hourly_check.assert_called_once()
+        self.assertFalse(self.guard._enforce_consensus_lag)
+
+    def test_lag_recovery_resumes_measurement_in_same_guard_run(self) -> None:
+        self.guard.fresh_deploy_cooldown_remaining = Mock(return_value=0)
+        self.guard.record_consensus_lag_deploy = Mock()
+        self.guard.run_fresh_deploy = Mock()
+        self.guard.mark_fresh_deploy_completed = Mock()
+        self.guard._hourly_check = Mock(side_effect=[ConsensusLagExceeded({"lag_seconds": 800}), 0])
+        self.assertEqual(self.guard.hourly(), 0)
+        self.assertEqual(self.guard._hourly_check.call_count, 2)
+        self.guard.run_fresh_deploy.assert_called_once()
+
+
+class PersistentRejectionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.settings = replace(config(self.root), persist_rejections=True,
+            rejected_peers_path=self.root/'persistent'/'rejected.json',
+            enforce_root_latency=True, accept_p50_strict=True, accept_p50_ms=160,
+            stability_p50_ms=300)
+        with patch('peer_guard.NodeNetwork'):
+            self.guard = PeerGuard(self.settings)
+        self.context = PeerGuardFlowTest.context('1.1.1.1', 'rejected-session')
+
+    def record(self, p50=170, mempool='healthy'):
+        return {'peer_ip': '1.1.1.1', 'decision': 'rejected', 'action': 'switch_peer',
+                'evaluated_at': '2026-11-04T00:00:00Z', 'session_event_id': 'failed',
+                'node_ingress_ms': {'p50_ms': p50, 'count': 61},
+                'measurement': {'duration_seconds': 60, 'missing_height_count': 0,
+                                'duplicate_height_count': 0},
+                'mempool': {'status': mempool}}
+
+    def test_ledger_survives_reload_and_deduplicates_evidence(self):
+        self.assertTrue(self.guard.remember_rejected_observation(self.record()))
+        before = self.settings.rejected_peers_path.read_bytes()
+        self.assertFalse(self.guard.remember_rejected_observation(self.record()))
+        self.assertEqual(self.settings.rejected_peers_path.read_bytes(), before)
+        loaded = RejectedPeerStore(self.settings.rejected_peers_path)
+        self.assertEqual(loaded.peers, frozenset({'1.1.1.1'}))
+        self.assertEqual(self.settings.rejected_peers_path.stat().st_mode & 0o777, 0o600)
+
+    def test_corrupt_ledger_is_not_silently_replaced(self):
+        self.settings.rejected_peers_path.parent.mkdir()
+        self.settings.rejected_peers_path.write_text('{bad')
+        with self.assertRaises(ValueError):
+            RejectedPeerStore(self.settings.rejected_peers_path)
+        self.assertEqual(self.settings.rejected_peers_path.read_text(), '{bad')
+
+    def test_incomplete_or_local_recovery_is_not_imported(self):
+        invalid = []
+        for change in [{'action': 'fresh_deploy'}, {'decision': 'accepted'},
+                       {'node_ingress_ms': {'p50_ms': float('nan'), 'count': 61}},
+                       {'measurement': {'duration_seconds': 20, 'missing_height_count': 0, 'duplicate_height_count': 0}},
+                       {'measurement': {'duration_seconds': 60, 'missing_height_count': 1, 'duplicate_height_count': 0}}]:
+            invalid.append({**self.record(), **change})
+        for record in invalid:
+            self.assertFalse(self.guard.remember_rejected_observation(record))
+        self.assertFalse(self.guard.rejections.peers)
+
+    def test_missing_mempool_rejects_even_with_good_latency(self):
+        self.assertTrue(self.guard.remember_rejected_observation(self.record(150, 'missing')))
+        entry = self.guard.rejections.value['peers']['1.1.1.1']
+        self.assertEqual(next(iter(entry['results'].values()))['reason'], 'mempool_failed')
+
+    def test_later_success_does_not_remove_a_prior_rejection(self):
+        self.guard.remember_rejected_observation(self.record())
+        self.assertFalse(self.guard.remember_rejected_observation({**self.record(100), 'decision': 'accepted', 'action': 'keep_peer'}))
+        self.assertIn('1.1.1.1', RejectedPeerStore(self.settings.rejected_peers_path).peers)
+
+    def test_completed_window_with_unhealthy_mempool_is_not_retested(self):
+        self.assertTrue(self.guard.remember_rejected_observation(self.record(150, 'unstable_blocks')))
+        self.assertIn('1.1.1.1', self.guard.rejections.peers)
+
+    def test_reconnected_rejected_peer_is_skipped_before_measurement(self):
+        self.guard.remember_rejected_observation(self.record())
+        good = PeerGuardFlowTest.context('2.2.2.2', 'new-peer')
+        self.guard.wait_for_context = Mock(side_effect=[self.context, good])
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.wait_for_measurement = Mock(return_value=[block(0, 100), block(60, 100)])
+        self.guard.observation = Mock(return_value={'decision': 'accepted', 'action': 'keep_peer',
+            'node_ingress_ms': {'mean_ms': 100, 'p50_ms': 100}})
+        self.guard.switch_peer = Mock(return_value=(0, '1.1.1.1'))
+        with patch('peer_guard.time.sleep'):
+            self.assertEqual(self.guard._hourly_check(overall_deadline=time.monotonic()+5), 0)
+        self.guard.switch_peer.assert_called_once_with(expected_ip='1.1.1.1')
+        self.assertEqual(self.guard.wait_for_measurement.call_count, 1)
+        self.assertEqual(self.guard.wait_for_measurement.call_args.args[0], good)
+
+    def test_restart_imports_old_results_and_restores_exclusions(self):
+        self.guard.journal.observations = [self.record()]
+        self.guard._hourly_check = Mock(return_value=0)
+        self.guard.hourly()
+        with patch('peer_guard.NodeNetwork'):
+            restarted = PeerGuard(self.settings)
+        restarted.enforce_rejections()
+        restarted.network.enforce_rejected_peers.assert_called_once_with(frozenset({'1.1.1.1'}))
+
+    def test_decision_is_durable_before_firewall_failure(self):
+        self.guard.mempool_health = Mock(return_value={'status': 'healthy'})
+        self.guard.network.enforce_rejected_peers.side_effect = GuardError('firewall failed')
+        with self.assertRaisesRegex(GuardError, 'firewall failed'):
+            self.guard.observation('hourly', self.context, [block(i, 170, i+1) for i in range(61)])
+        self.assertIn('1.1.1.1', RejectedPeerStore(self.settings.rejected_peers_path).peers)
+
+    def test_full_stability_timeout_is_persisted(self):
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.switch_peer = Mock()
+        with patch('peer_guard.time.monotonic', side_effect=[0, 121]):
+            self.assertIsNone(self.guard.wait_for_stability(self.context, 1000))
+        self.assertIn('1.1.1.1', self.guard.rejections.peers)
+
+    def test_overall_timeout_or_peer_change_does_not_blame_peer(self):
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.switch_peer = Mock()
+        with patch('peer_guard.time.monotonic', side_effect=[0, 21]):
+            self.assertIsNone(self.guard.wait_for_stability(self.context, 20))
+        self.assertFalse(self.guard.rejections.peers)
+        self.guard.context_is_current.return_value = False
+        with patch('peer_guard.time.monotonic', side_effect=[0, 121]):
+            self.assertIsNone(self.guard.wait_for_stability(self.context, 1000))
+        self.assertFalse(self.guard.rejections.peers)
+
+    def test_enforce_command_only_restores_rules(self):
+        with patch('peer_guard.GuardConfig.from_environment', return_value=self.settings), \
+                patch('peer_guard.PeerGuard') as factory:
+            factory.return_value.enforce_rejections.return_value = 0
+            self.assertEqual(main(['enforce-rejections']), 0)
+            factory.return_value.enforce_rejections.assert_called_once()
+            factory.return_value.hourly.assert_not_called()
+
+
+class PersistentRejectionNetworkTest(unittest.TestCase):
+    def setUp(self):
+        self.network = object.__new__(NodeNetwork)
+        self.network.docker_prefix = ['docker']
+        self.network.host_prefix = ['sudo', '-n']
+        self.network.node_identity = Mock(return_value=('node1', 123))
+        self.commands = []
+        self.driver = 'bridge'
+        def run(command, check=True):
+            self.commands.append(command)
+            if command[:2] == ['docker', 'inspect']:
+                return subprocess.CompletedProcess(command, 0, json.dumps([{'NetworkSettings': {'Networks': {'hl': {'NetworkID': 'abcdef0123456789'}}}}]), '')
+            if command[:3] == ['docker', 'network', 'inspect']:
+                return subprocess.CompletedProcess(command, 0, json.dumps([{'Id': 'abcdef0123456789', 'Name': 'hyperliquid-mainnet_default', 'Driver': self.driver, 'Options': {}}]), '')
+            return subprocess.CompletedProcess(command, 1 if '-C' in command else 0, '', '')
+        self.network._run = Mock(side_effect=run)
+
+    def test_block_rules_are_scoped_to_node_bridge_and_stream_port(self):
+        self.network.enforce_rejected_peers({'1.1.1.1'})
+        hook = [c for c in self.commands if '-I' in c][0]
+        self.assertEqual(hook[hook.index('-i')+1], 'br-abcdef012345')
+        self.assertEqual(hook[hook.index('--dport')+1], '4001')
+        self.assertIn('DOCKER-USER', hook)
+        self.assertFalse(any('4002' in c or 'OUTPUT' in c or '-F' in c or '-D' in c for c in self.commands))
+        count = len(self.commands)
+        self.network.enforce_rejected_peers({'1.1.1.1'})
+        self.assertEqual(len(self.commands), count)
+
+    def test_node_recreation_reapplies_without_clearing_host_rules(self):
+        self.network.enforce_rejected_peers({'1.1.1.1'})
+        self.commands.clear()
+        self.network.node_identity.return_value = ('node2', 456)
+        self.network.enforce_rejected_peers({'1.1.1.1'})
+        self.assertTrue(any('-I' in c for c in self.commands))
+        self.assertFalse(any('-F' in c or '-D' in c or '-X' in c for c in self.commands))
+
+    def test_non_bridge_network_is_rejected_before_firewall_mutation(self):
+        self.driver = 'host'
+        with self.assertRaisesRegex(GuardError, 'refusing rejected-peer rules'):
+            self.network.enforce_rejected_peers({'1.1.1.1'})
+        self.assertFalse(any('iptables' in c for c in self.commands))
+
+
+class BootstrapRejectionTest(unittest.TestCase):
+    def logs(self, peer='1.1.1.1'):
+        return '\n'.join([
+            f'2026-11-04T02:00:00Z WARN >>> hl-node @@ connecting to peer: Ip({peer})',
+            f'2026-11-04T02:00:05Z WARN >>> hl-node @@ could not read abci state from {peer}: early eof',
+            f'2026-11-04T02:01:00Z WARN >>> hl-node @@ abci_stream from {peer} timed out: deadline elapsed',
+            f'2026-11-04T02:02:00Z WARN >>> hl-node @@ connecting to peer: Ip({peer})',
+            f'2026-11-04T02:03:00Z WARN >>> hl-node @@ abci_stream from {peer} timed out: deadline elapsed'])
+
+    def test_only_completed_native_attempts_are_counted(self):
+        result=failed_bootstrap_attempts(self.logs())
+        self.assertEqual([r['duration_seconds'] for r in result['1.1.1.1']],[60,60])
+        self.assertEqual(failed_bootstrap_attempts('\n'.join(self.logs().splitlines()[:2])),{})
+        self.assertEqual(failed_bootstrap_attempts(self.logs().splitlines()[-1]),{})
+
+    def test_successful_greeting_clears_bootstrap_failure_history(self):
+        log=self.logs()+'\n2026-11-04T02:04:00Z WARN >>> hl-node @@ successfully received greeting from peer, send_abci=true Ip(1.1.1.1)'
+        self.assertEqual(failed_bootstrap_attempts(log),{})
+
+    def test_failed_attempts_do_not_cross_peer_boundaries(self):
+        log=self.logs().replace('02:02:00Z WARN >>> hl-node @@ connecting to peer: Ip(1.1.1.1)',
+            '02:02:00Z WARN >>> hl-node @@ connecting to peer: Ip(2.2.2.2)')
+        self.assertEqual(len(failed_bootstrap_attempts(log)['1.1.1.1']),1)
+
+    def test_repeated_bootstrap_failure_is_durable_without_a_block_session(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings=replace(config(Path(temporary)),persist_rejections=True,
+                rejected_peers_path=Path(temporary)/'rejected.json')
+            with patch('peer_guard.NodeNetwork'):
+                guard=PeerGuard(settings)
+            guard.network.node_identity.return_value=('node',123)
+            attempts=failed_bootstrap_attempts(self.logs())
+            guard.network.bootstrap_failures.return_value=('node',{'1.1.1.1':attempts['1.1.1.1'][:1]})
+            guard.remember_bootstrap_failures()
+            self.assertFalse(guard.rejections.peers)
+            guard.network.bootstrap_failures.return_value=('node',attempts)
+            guard.remember_bootstrap_failures()
+            saved=settings.rejected_peers_path.read_bytes()
+            guard.remember_bootstrap_failures()
+            self.assertEqual(settings.rejected_peers_path.read_bytes(),saved)
+            self.assertIn('1.1.1.1',RejectedPeerStore(settings.rejected_peers_path).peers)
+            guard.network.enforce_rejected_peers.assert_called_once()
+
+    def test_old_container_failure_is_not_assigned_to_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch('peer_guard.NodeNetwork'):
+                guard=PeerGuard(replace(config(Path(temporary)),persist_rejections=True))
+            guard.network.node_identity.return_value=('replacement',456)
+            guard.network.bootstrap_failures.return_value=('old',failed_bootstrap_attempts(self.logs()))
+            guard.remember_bootstrap_failures()
+            self.assertFalse(guard.rejections.peers)
+
+    def test_wait_without_recorded_session_checks_bootstrap_failures(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch('peer_guard.NodeNetwork'):
+                guard=PeerGuard(replace(config(Path(temporary)),persist_rejections=True))
+            context=PeerGuardFlowTest.context('2.2.2.2','new')
+            guard.current_context=Mock(side_effect=[None,context])
+            guard.remember_bootstrap_failures=Mock()
+            with patch('peer_guard.time.sleep'):
+                self.assertEqual(guard.wait_for_context(time.monotonic()+5),context)
+            guard.remember_bootstrap_failures.assert_called_once()
 
 
 class TimestampAndFileTest(unittest.TestCase):

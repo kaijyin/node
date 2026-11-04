@@ -1,0 +1,136 @@
+"""Selective retention must keep complete sessions and shared dependencies."""
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import test_archive_roots as archive_tests
+from test_mempool_archive import compress
+
+pruner = archive_tests.pruner
+
+DAY = 86400
+NOW = int(dt.datetime(2026, 11, 4, 12, tzinfo=dt.timezone.utc).timestamp())
+POLICY = {'BTC': 14, 'ETH': 14, 'HYPE': 14}
+
+
+class CoinRetentionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        archive_tests.ArchiveSchemaTests.setUpClass.__func__(cls)
+
+    restore_library = classmethod(archive_tests.ArchiveSchemaTests.restore_library.__func__)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root/'.sessions').mkdir()
+        (self.root/'manifest.json').write_text(json.dumps(dict(journal_layout='time-bucket-v3', shards=[])))
+
+    def stamp(self, age):
+        return dt.datetime.fromtimestamp(NOW-age*DAY, dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+
+    def payload(self, relative, age):
+        path = self.root/relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'fixture')
+        os.utime(path, (NOW-age*DAY, NOW-age*DAY))
+        return path
+
+    def session(self, sid, coins, age):
+        directory = self.root/'.sessions'/str(sid)
+        (directory/'index').mkdir(parents=True)
+        (directory/'session.json').write_text(json.dumps(dict(
+            layout='time-bucket-v3', session_id=sid, coins=coins, saveInterval_s=300)))
+        (directory/'commit.json').write_text(json.dumps(dict(session_id=sid, last_segment=1, sequence=1)))
+        t = NOW-age*DAY
+        coin = coins[0].encode()
+        event = struct.pack('<IQQQqqqI', 11, sid, 1, 1, t*pruner.SECOND,
+                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + b'\x01'
+        path = self.payload(f'{coins[0]}/{self.stamp(age)}/binance_bbo.{sid}.1.hmd', age)
+        path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, 1) +
+                         struct.pack('<IIQQ', len(event), pruner.crc(event), 1, sid) + event)
+        header = struct.pack('<QIIQ', pruner.INDEX_MAGIC, 2, 0, 1)
+        wire = header + struct.pack('<II', pruner.crc(header), 0)
+        record = struct.pack('<QQQIHHHH', 1, t, 16, len(event), 0, 1, 0, 1) + b'\0' + (1).to_bytes(7, 'little')
+        wire += record + struct.pack('<I', pruner.crc(record))
+        footer = struct.pack('<QQQ', pruner.FOOTER_MAGIC, 1, len(wire))
+        index = directory/'index/1.idx'
+        index.write_bytes(wire + footer + struct.pack('<II', pruner.crc(footer), 0))
+        files = [path, index]
+        for c in coins:
+            for stem in (f'l4_full.{sid}.1.hmd', f'l4_full.{sid}.checkpoint-1.snapshot',
+                         f'fills.{sid}.1.hmd', f'mempool_txn.{sid}.1.hmd', f'mempool_txn.{sid}.jsonl.zst'):
+                files.append(self.payload(f'{c}/{self.stamp(age)}/{stem}', age))
+        return files
+
+    def test_full_selected_sessions_and_mixed_indexes_keep_14_days_other_sessions_keep_7(self):
+        keep = sum([self.session(i, coins, 10) for i, coins in enumerate(
+            (['BTC'], ['ETH'], ['HYPE'], ['BTC', 'SOL']), 1)], [])
+        expire = self.session(5, ['SOL'], 10) + self.session(6, ['BTC'], 15)
+        before = {p: p.read_bytes() for p in keep+expire}
+        summary, plans = pruner.run(self.root, 7, NOW*pruner.SECOND, False, POLICY)
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertEqual(set(plans), {5, 6})
+        self.assertEqual(before, {p: p.read_bytes() for p in keep+expire})
+        summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
+        self.assertFalse(summary['failures'])
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expire))
+
+    def test_auxiliary_per_coin_and_shared_native_seed_follow_longest_policy(self):
+        keep, expire = [], []
+        for age in (10, 15):
+            for channel in ('markPx', 'markPx_computed', 'replicaActions'):
+                for coin in ('BTC', 'ETH', 'HYPE', 'SOL', '__native_replay__'):
+                    p = self.payload(f'replica/{channel}/{self.stamp(age)}/{coin}.jsonl.zst', age)
+                    (keep if age == 10 and coin != 'SOL' else expire).append(p)
+        seed = self.payload(f'replica/markPx/{self.stamp(14)}/__native_state__.jsonl.zst', 14)
+        timestamp = dt.datetime.fromtimestamp(NOW-14*DAY-60, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        seed.write_bytes(compress(dict(data=dict(replay=dict(schema=1, kind='state',
+                                    state=dict(ctx=dict(height=123, time=timestamp)))))))
+        keep.append(seed)
+        recent_seed = self.payload(f'replica/markPx/{self.stamp(7)}/__native_state__.jsonl.zst', 7)
+        timestamp = dt.datetime.fromtimestamp(NOW-7*DAY-60, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        recent_seed.write_bytes(compress(dict(data=dict(replay=dict(schema=1, kind='state',
+                                    state=dict(ctx=dict(height=456, time=timestamp)))))))
+        keep.append(recent_seed)
+        summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
+        self.assertEqual(summary['native_mark_seeds'][14]['height'], 123)
+        self.assertEqual(summary['native_mark_seeds'][7]['height'], 456)
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expire))
+
+    def test_auxiliary_and_monitor_coin_boundaries_without_native_seed(self):
+        address = '0x'+'a'*40
+        expected = {}
+        for coin in ('BTC','ETH','HYPE','SOL'):
+            for age in (16,15,10,8,6):
+                p = self.payload(f'replica/markPx/{self.stamp(age)}/{coin}.jsonl.zst', age)
+                expected[p] = age <= (14 if coin in POLICY else 7)
+                for suffix in ('snapshot','jsonl'):
+                    p = self.payload(f'monitor_address/{coin}/{self.stamp(age)}/{address}.{suffix}', age)
+                    if suffix == 'snapshot':
+                        p.write_text(json.dumps(dict(schema_version=1, channel='monitorSnapshot',
+                            coin=coin, monitor_address=address, position={}, openOrders=[],
+                            local_time_ns=(NOW-age*DAY)*pruner.SECOND)))
+                        os.utime(p, (NOW-age*DAY, NOW-age*DAY))
+                    expected[p] = age <= (15 if coin in POLICY else 8)
+        summary, _ = pruner.run(self.root,7,NOW*pruner.SECOND,True,POLICY)
+        self.assertEqual(summary['failures'], [])
+        for path, exists in expected.items():
+            self.assertEqual(path.exists(), exists, str(path))
+
+    def test_policy_parser_fails_closed(self):
+        self.assertEqual(pruner.parse_coin_days('BTC=14,ETH=14,HYPE=14',7),POLICY)
+        self.assertEqual(pruner.parse_coin_days('',7),{})
+        for bad in ('BTC=6','BTC=0','BTC=14,BTC=15','BTC=14,',' BTC=14','../BTC=14','BTC=1.4','x:y=14,x_y=14'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                pruner.parse_coin_days(bad,7)
+
+
+if __name__ == '__main__':
+    unittest.main()

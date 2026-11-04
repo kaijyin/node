@@ -163,6 +163,18 @@ class NodeRetentionTests(unittest.TestCase):
                     self.assertTrue(expired.exists())
                     self.assertTrue(replica.exists())
 
+    def test_invalid_coin_extension_exits_before_any_live_or_state_deletion(self):
+        expired = self.file('mempool_txs/hourly/20261008/1', 2000)
+        state = self.file('periodic_abci_states/20261030/2000.rmp', 2000)
+        marker = self.file('periodic_abci_state_statuses/20261030/2000', 2000)
+        for value in ('BTC=0', 'BTC=6', 'BTC=14,BTC=15', '../BTC=14', 'BTC=14,'):
+            with self.subTest(value=value):
+                result = self.run_pruner(MARKET_DATA_RETENTION_COIN_DAYS=value)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertTrue(expired.exists())
+                self.assertTrue(state.exists())
+                self.assertTrue(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

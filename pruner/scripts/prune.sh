@@ -15,6 +15,7 @@ STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-60}"
 MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-60}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
+MARKET_DATA_RETENTION_COIN_DAYS="${MARKET_DATA_RETENTION_COIN_DAYS:-}"
 
 validate_retention() {
     local variable_name=$1
@@ -35,6 +36,11 @@ validate_retention NODE_ABCI_RETENTION_MINUTES "$ABCI_RETENTION_MINUTES"
 validate_retention NODE_STREAMING_RETENTION_MINUTES "$STREAMING_RETENTION_MINUTES"
 validate_retention NODE_MEMPOOL_RETENTION_MINUTES "$MEMPOOL_RETENTION_MINUTES"
 validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
+# Validate archive policy before any live-stream or state deletion as well.
+market_args=(--root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions
+    --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS")
+python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
+    "${market_args[@]}" --validate-only || exit 2
 
 log() {
     printf '%s: %s\n' "$(date --iso-8601=seconds)" "$*"
@@ -134,12 +140,11 @@ fi
 # apparently empty live directory can race that open. Empty directories are
 # harmless and are removed naturally when the entire data root is replaced.
 
-log "Market archive cleanup: retaining ${MARKET_DATA_RETENTION_DAYS} days across all versions plus checkpoint dependencies"
+log "Market archive cleanup: default ${MARKET_DATA_RETENTION_DAYS} days; coin extensions ${MARKET_DATA_RETENTION_COIN_DAYS:-none}; all versions plus checkpoint dependencies"
 # Discover versions even when the active alias uses a host-absolute path that
 # is unavailable inside this container. Never silently skip a broken alias.
 if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
-    --root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions \
-    --days "$MARKET_DATA_RETENTION_DAYS" --apply; then
+    "${market_args[@]}" --apply; then
     log "Market archive cleanup failed"
     failed_files=$((failed_files + 1))
 fi

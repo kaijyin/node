@@ -179,7 +179,10 @@ class ArchiveSchemaTests(unittest.TestCase):
     def test_compressed_v11_retention_preserves_checkpoints(self):
         self.check_v11_retention(True)
 
-    def check_v11_retention(self, compressed):
+    def test_extended_v11_retention_preserves_checkpoint_and_sparse_context(self):
+        self.check_v11_retention(True, days=7, coin_days={'BTC': 14}, elapsed_days=14)
+
+    def check_v11_retention(self, compressed, days=1, coin_days=None, elapsed_days=1):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             directory = root / '.sessions/42'
@@ -237,7 +240,7 @@ class ArchiveSchemaTests(unittest.TestCase):
             (directory / 'latest_snapshot.json').write_text(json.dumps(dict(
                 session_id=42, cutoff_sequence=5, locations=[latest_book],
                 positions=[latest_positions], context=[new_mark])))
-            summary, _ = pruner.run(root, 1, (86400 + 700) * pruner.SECOND, True)
+            summary, _ = pruner.run(root, days, (elapsed_days * 86400 + 700) * pruner.SECOND, True, coin_days)
             self.assertEqual(summary['sessions_skipped'], [])
             self.assertEqual(summary['sessions_pruned'], 1)
             retained = json.loads((directory / 'retention.json').read_text())

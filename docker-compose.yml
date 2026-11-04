@@ -81,6 +81,7 @@ services:
       NODE_MEMPOOL_RETENTION_MINUTES: ${NODE_MEMPOOL_RETENTION_MINUTES:-60}
       MARKET_DATA_PATH: /home/hluser/hl/data/market-data
       MARKET_DATA_RETENTION_DAYS: ${MARKET_DATA_RETENTION_DAYS:-7}
+      MARKET_DATA_RETENTION_COIN_DAYS: ${MARKET_DATA_RETENTION_COIN_DAYS:-BTC=14,ETH=14}
     depends_on:
       node:
         condition: service_started
