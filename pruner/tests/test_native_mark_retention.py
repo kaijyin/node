@@ -38,6 +38,23 @@ class NativeMarkRetentionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'invalid native'):
                 pruner.native_replay_cutoff(root,600*pruner.SECOND)
 
+    def test_stopped_capture_does_not_pin_a_later_window(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            seed = root/'replica/markPx/20261008T115500Z/__native_state__.jsonl.zst'
+            seed.parent.mkdir(parents=True)
+            seed.write_bytes(compress(dict(data=dict(replay=dict(schema=1, kind='state',
+                state=dict(ctx=dict(height=100, time='2026-10-08T11:54:59')))))))
+            cutoff = int(dt.datetime(2026, 10, 8, 12, 6, tzinfo=dt.timezone.utc).timestamp())*pruner.SECOND
+            self.assertEqual(pruner.native_replay_cutoff(root, cutoff), (cutoff, None))
+            # Updates still overlapping the window require the preceding seed.
+            replay = root/'replica/markPx/20261008T120500Z/__native_replay__.jsonl.zst'
+            replay.parent.mkdir(parents=True)
+            replay.write_bytes(b'fixture')
+            effective, anchor = pruner.native_replay_cutoff(root, cutoff)
+            self.assertLess(effective, cutoff)
+            self.assertEqual(anchor['height'], 100)
+
     def test_old_archives_keep_existing_boundary(self):
         with tempfile.TemporaryDirectory() as temp:
             self.assertEqual(pruner.native_replay_cutoff(Path(temp),123),(123,None))

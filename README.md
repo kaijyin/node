@@ -117,11 +117,13 @@ Hunter 的 alpha1、alpha2 和
 
 ### 定时清理
 
-`pruner` 每 5 分钟运行一次。行情归档默认保留最近 7 天，覆盖配置的
-`MARKET_DATA_PATH` 以及数据目录下的 `market-data-v<版本>-<UTC时间>` 目录。
+`pruner` 每 5 分钟运行一次。Compose 默认将行情归档保留最近 5 天，
+仅 BTC 通过 `MARKET_DATA_RETENTION_COIN_DAYS=BTC=20` 延长至 20 天；ETH 保留 5 天。
+清理范围包括配置的 `MARKET_DATA_PATH` 以及数据目录下的 `market-data-v<版本>-<UTC时间>` 目录。
 宿主机绝对软链接在容器内不可访问时，程序会解析到挂载目录中的同名归档，
 并在日志中记录映射；无法解析或归档校验失败会报错。
 清理保留窗口起点所需的 L4、仓位快照和索引，不按文件修改时间直接删除行情。
+若 native 输入采集已结束且全部位于保留窗口之前，其旧价格快照不再延长该窗口。
 节点原始行情默认保留 60 分钟：mempool、`replica_cmds`，以及成交、TWAP、
 订单状态、盘口差分的 streaming/by-block 输出；各自的 `NODE_*_RETENTION_MINUTES`
 仍可覆盖默认值。按文件最后写入时间判断过期，额外保留 1 分钟边界和完整小时文件，
@@ -132,14 +134,14 @@ inode、大小、mtime/ctime。通过只读 `/host/proc` 检查宿主机全部�
 进程检查不完整时中止原始行情清理。此检查需要容器的 `SYS_PTRACE` 能力，
 但不使用宿主机 PID namespace。cron 会传递 `NODE_PROC_PATH`。
 ABCI 完成状态仍保留 120 分钟，未完成状态、节点数据库及其他诊断数据不适用 60 分钟规则；
-行情归档继续独立保留 7 天。
+行情归档继续按上述 5 天及 BTC 20 天规则独立保留。
 
 先查看清理计划（省略 `--apply` 不会删除数据）：
 
 ```bash
 docker compose exec pruner python3 /home/hluser/scripts/prune_market_data.py \
   --root /home/hluser/hl/data/market-data --data-root /home/hluser/hl/data \
-  --all-versions --days 7 --plan-output /tmp/market-retention-plan.json
+  --all-versions --days 5 --coin-days BTC=20 --plan-output /tmp/market-retention-plan.json
 ```
 
 ### Live ABCI peer 记录

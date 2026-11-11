@@ -251,6 +251,9 @@ class Session:
                     size=size & 0x7fffffff, coin=coin, kind=kind, periodic=True, segment=generation)
 
     def plan(self, cutoff_ns, active):
+        # Historical manifests keep their final shard IDs after a clean stop.
+        # A closed shard is no longer live and may expire in its entirety.
+        active = active and not self.commit.get('closed', False)
         if self.old and self.old.get('expired'):
             if active:
                 raise ValueError('expired session is still in the live manifest')
@@ -428,6 +431,12 @@ def native_replay_cutoff(root, cutoff):
     and updates leading from it. No node directory or wall-clock mtime is used.
     """
     paths = sorted((root / 'replica/markPx').glob('*/__native_state__.jsonl.zst'), reverse=True)
+    # A stopped native capture has no replay to bootstrap inside a later
+    # retention window. Its last seed must not pin ordinary archives forever.
+    native_paths = paths + list((root / 'replica/markPx').glob('*/__native_replay__.jsonl.zst'))
+    latest_native_end = max(((bucket_time(p.parent.name) + 300) * SECOND
+                             for p in native_paths if not p.is_symlink() and
+                             not p.parent.is_symlink() and BUCKET.fullmatch(p.parent.name)), default=0)
     for path in paths:
         if path.is_symlink() or path.parent.is_symlink() or not BUCKET.fullmatch(path.parent.name):
             continue
@@ -475,6 +484,10 @@ def native_replay_cutoff(root, cutoff):
         if partial:
             raise ValueError('incomplete native price checkpoint record')
         if eligible:
+            # Validate the candidate first, including corrupt/partial frames,
+            # even when all native capture buckets have already expired.
+            if latest_native_end < cutoff:
+                return cutoff, None
             ns, height = max(eligible)
             return min(cutoff, ns), {'path': str(path.relative_to(root)), 'height': height, 'time_ns': ns}
     return cutoff, None

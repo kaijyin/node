@@ -131,6 +131,33 @@ class CoinRetentionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 pruner.parse_coin_days(bad,7)
 
+    def test_eth_five_days_btc_twenty_after_native_capture_stops(self):
+        keep = self.session(1, ['BTC'], 19) + self.session(2, ['ETH'], 4)
+        expire = self.session(3, ['ETH'], 6)
+        commit_path = self.root/'.sessions/3/commit.json'
+        commit = json.loads(commit_path.read_text())
+        commit['closed'] = True
+        commit_path.write_text(json.dumps(commit))
+        (self.root/'manifest.json').write_text(json.dumps(dict(
+            journal_layout='time-bucket-v3', shards=[{'session_id': 3}])))
+        seed = self.payload(f'replica/markPx/{self.stamp(6)}/__native_state__.jsonl.zst', 6)
+        timestamp = dt.datetime.fromtimestamp(NOW-6*DAY, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        seed.write_bytes(compress(dict(data=dict(replay=dict(schema=1, kind='state',
+            state=dict(ctx=dict(height=123, time=timestamp)))))))
+        keep += [seed, self.payload(f'replica/markPx/{self.stamp(6)}/BTC.jsonl.zst', 6)]
+        expire += [self.payload(f'replica/markPx/{self.stamp(6)}/ETH.jsonl.zst', 6)]
+        summary, plans = pruner.run(self.root, 5, NOW*pruner.SECOND, True, {'BTC': 20})
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertFalse(summary['failures'])
+        self.assertEqual(summary['effective_cutoffs_ns'][5], (NOW-5*DAY)*pruner.SECOND)
+        self.assertEqual(set(plans), {3})
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expire))
+        # The old manifest can still refer to this already expired closed shard.
+        again, _ = pruner.run(self.root, 5, NOW*pruner.SECOND, True, {'BTC': 20})
+        self.assertFalse(again['sessions_skipped'])
+        self.assertFalse(again['failures'])
+
 
 if __name__ == '__main__':
     unittest.main()
