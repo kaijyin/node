@@ -22,10 +22,10 @@ from archive_codec import ArchiveFile
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
-DATA = re.compile(r"^(l4_full|binance_bbo|fills|trades|feed|volume|mark_px|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DATA = re.compile(r"^(l4_full|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd']
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
@@ -234,7 +234,7 @@ class Session:
         if len(data) < 57:
             raise ValueError('truncated event header')
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in range(2, 14) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if length > len(data) - 57 or data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')

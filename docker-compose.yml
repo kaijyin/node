@@ -180,7 +180,7 @@ services:
       - --broadcast-capacity
       - "8192"
       - --streams
-      - l4Book,triggerOrders,trailingOrders,twapOrders,l4_full,fills,user,replicaActions,markPx,mempool_txn,blockBundles
+      - l4Book,triggerOrders,trailingOrders,twapOrders,l4_full,fills,user,replicaActions,markPx,mempool_txn,blockBundles,liquidationRisk
       - --coins
       - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,xyz:CL,xyz:SILVER,xyz:SPCX,xyz:SNDK,xyz:GOLD,XPL,STRK,WLD,CHIP,AERO,TIA,ONDO,CFX,ZK,INJ
     volumes:

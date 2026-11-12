@@ -40,7 +40,7 @@ class CoinRetentionTests(unittest.TestCase):
         os.utime(path, (NOW-age*DAY, NOW-age*DAY))
         return path
 
-    def session(self, sid, coins, age):
+    def session(self, sid, coins, age, version=11, kind=1):
         directory = self.root/'.sessions'/str(sid)
         (directory/'index').mkdir(parents=True)
         (directory/'session.json').write_text(json.dumps(dict(
@@ -48,14 +48,15 @@ class CoinRetentionTests(unittest.TestCase):
         (directory/'commit.json').write_text(json.dumps(dict(session_id=sid, last_segment=1, sequence=1)))
         t = NOW-age*DAY
         coin = coins[0].encode()
-        event = struct.pack('<IQQQqqqI', 11, sid, 1, 1, t*pruner.SECOND,
-                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + b'\x01'
-        path = self.payload(f'{coins[0]}/{self.stamp(age)}/binance_bbo.{sid}.1.hmd', age)
-        path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, 1) +
+        event = struct.pack('<IQQQqqqI', version, sid, 1, 1, t*pruner.SECOND,
+                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + bytes([8 if kind == 10 else 1])
+        stem = 'binance_trades' if kind == 10 else 'binance_bbo'
+        path = self.payload(f'{coins[0]}/{self.stamp(age)}/{stem}.{sid}.1.hmd', age)
+        path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
                          struct.pack('<IIQQ', len(event), pruner.crc(event), 1, sid) + event)
         header = struct.pack('<QIIQ', pruner.INDEX_MAGIC, 2, 0, 1)
         wire = header + struct.pack('<II', pruner.crc(header), 0)
-        record = struct.pack('<QQQIHHHH', 1, t, 16, len(event), 0, 1, 0, 1) + b'\0' + (1).to_bytes(7, 'little')
+        record = struct.pack('<QQQIHHHH', 1, t, 16, len(event), 0, kind, 0, 1) + b'\0' + (1).to_bytes(7, 'little')
         wire += record + struct.pack('<I', pruner.crc(record))
         footer = struct.pack('<QQQ', pruner.FOOTER_MAGIC, 1, len(wire))
         index = directory/'index/1.idx'
@@ -66,6 +67,15 @@ class CoinRetentionTests(unittest.TestCase):
                          f'fills.{sid}.1.hmd', f'mempool_txn.{sid}.1.hmd', f'mempool_txn.{sid}.jsonl.zst'):
                 files.append(self.payload(f'{c}/{self.stamp(age)}/{stem}', age))
         return files
+
+    def test_v13_original_binance_trades_follow_coin_retention(self):
+        keep = self.session(21, ['BTC'], 10, version=13, kind=10)
+        expire = self.session(22, ['BTC'], 15, version=13, kind=10)
+        summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertFalse(summary['failures'])
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expire))
 
     def test_full_selected_sessions_and_mixed_indexes_keep_14_days_other_sessions_keep_7(self):
         keep = sum([self.session(i, coins, 10) for i, coins in enumerate(
