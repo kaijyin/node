@@ -17,6 +17,7 @@ STREAMS = frozenset({
     "node_order_statuses_by_block", "node_raw_book_diffs_by_block",
     "node_fills_streaming", "node_twap_statuses_streaming",
     "node_order_statuses_streaming", "node_raw_book_diffs_streaming",
+    "misc_events_streaming",
     "mempool_txs", "replica_cmds",
 })
 

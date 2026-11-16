@@ -96,6 +96,7 @@ if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_live_data.py" \
     --stream "node_twap_statuses_streaming=$STREAMING_RETENTION_MINUTES" \
     --stream "node_order_statuses_streaming=$STREAMING_RETENTION_MINUTES" \
     --stream "node_raw_book_diffs_streaming=$STREAMING_RETENTION_MINUTES" \
+    --stream "misc_events_streaming=$STREAMING_RETENTION_MINUTES" \
     --stream "mempool_txs=$MEMPOOL_RETENTION_MINUTES" \
     --stream "replica_cmds=$REPLICA_RETENTION_MINUTES" --apply; then
     log "Node market cleanup failed; see guarded cleanup result above"

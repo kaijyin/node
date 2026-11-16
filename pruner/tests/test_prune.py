@@ -67,6 +67,43 @@ class NodeRetentionTests(unittest.TestCase):
         self.assertFalse(expired.exists())
         self.assertTrue(recent.exists())
 
+    def test_misc_uses_streaming_retention_and_keeps_whole_boundary_files(self):
+        expired = self.file("misc_events_streaming/hourly/20261009/1", 122)
+        recent = self.file("misc_events_streaming/hourly/20261009/2", 119)
+        boundary = self.file("misc_events_streaming/hourly/20261009/3", 120.5)
+        active = self.file("misc_events_streaming/hourly/20261009/4", 0)
+        result = self.run_pruner(NODE_STREAMING_RETENTION_MINUTES="120")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(expired.exists())
+        self.assertTrue(expired.parent.is_dir())
+        self.assertTrue(recent.exists())
+        self.assertTrue(boundary.exists())
+        self.assertTrue(active.exists())
+        self.assertIn('"misc_events_streaming": 120', result.stdout)
+
+    def test_misc_reader_backlog_and_hardlinks_are_protected(self):
+        opened = self.file("misc_events_streaming/hourly/20261009/1", 240)
+        following = self.file("misc_events_streaming/hourly/20261009/2", 180)
+        shared = self.file("misc_events_streaming/hourly/20261009/3", 150)
+        backup = self.root / "misc-backup"
+        os.link(shared, backup)
+        reader = self.proc / "1" / "fd" / "7"
+        reader.symlink_to(opened)
+        result = self.run_pruner(NODE_STREAMING_RETENTION_MINUTES="120")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(opened.exists())
+        self.assertTrue(following.exists())
+        self.assertTrue(shared.exists())
+        self.assertIn('"blocked_streams": ["misc_events_streaming"]', result.stdout)
+
+        reader.unlink()
+        result = self.run_pruner(NODE_STREAMING_RETENTION_MINUTES="120")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(opened.exists())
+        self.assertFalse(following.exists())
+        self.assertTrue(shared.exists())
+        self.assertTrue(backup.exists())
+
     def test_replica_default_preserves_recent_shards_and_other_stream_policy(self):
         expired = self.file("replica_cmds/start/20261030/1000", 62)
         recent = self.file("replica_cmds/start/20261030/2000", 59)
