@@ -22,6 +22,7 @@ services:
       - --replica-cmds-style
       - actions-and-responses
       - --write-fills
+      - --write-misc-events
       - --write-order-statuses
       - --write-raw-book-diffs
       - --stream-with-block-info
