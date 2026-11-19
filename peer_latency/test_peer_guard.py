@@ -1465,6 +1465,7 @@ class PeerGuardFlowTest(unittest.TestCase):
                 "#!/bin/sh\n"
                 "test \"$HL_DEPLOY_FORCE_FRESH_STATE\" = 1 &&\n"
                 "test \"$HL_DEPLOY_RECREATE\" = 1 &&\n"
+                "test \"$HL_DEPLOY_BUILD\" = 0 &&\n"
                 "test \"$HL_PEER_GUARD_ENABLED\" = 1 &&\n"
                 "test \"$HL_PEER_GUARD_DEPLOY_CHECK\" = 0\n",
                 encoding="utf-8",
@@ -1480,7 +1481,8 @@ class PeerGuardFlowTest(unittest.TestCase):
                     self.invalidated = True
 
             guard.network = FakeNetwork()
-            guard.run_fresh_deploy(time.monotonic() + 5)
+            with patch.dict(os.environ, {"HL_DEPLOY_BUILD": "1"}):
+                guard.run_fresh_deploy(time.monotonic() + 5)
             self.assertTrue(guard.network.invalidated)
 
 

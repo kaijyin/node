@@ -1883,6 +1883,9 @@ class PeerGuard:
             {
                 "HL_DEPLOY_FORCE_FRESH_STATE": "1",
                 "HL_DEPLOY_RECREATE": "1",
+                # Peer recovery must preserve the deployed release. The runtime
+                # Dockerfile copies a local binary that can predate live fixes.
+                "HL_DEPLOY_BUILD": "0",
                 "HL_PEER_GUARD_ENABLED": "1",
                 # This peer-guard process remains responsible for the post-deploy
                 # warm-up/check. Avoid a recursive initial guard inside deploy.
