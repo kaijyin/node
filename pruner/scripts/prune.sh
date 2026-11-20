@@ -16,6 +16,7 @@ MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-60}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
 MARKET_DATA_RETENTION_COIN_DAYS="${MARKET_DATA_RETENTION_COIN_DAYS:-}"
+MARKET_DATA_XYZ_KEEP_COINS="${MARKET_DATA_XYZ_KEEP_COINS:-}"
 
 validate_retention() {
     local variable_name=$1
@@ -38,7 +39,8 @@ validate_retention NODE_MEMPOOL_RETENTION_MINUTES "$MEMPOOL_RETENTION_MINUTES"
 validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
 # Validate archive policy before any live-stream or state deletion as well.
 market_args=(--root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions
-    --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS")
+    --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS"
+    --xyz-keep "$MARKET_DATA_XYZ_KEEP_COINS")
 python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
     "${market_args[@]}" --validate-only || exit 2
 
@@ -142,6 +144,7 @@ fi
 # harmless and are removed naturally when the entire data root is replaced.
 
 log "Market archive cleanup: default ${MARKET_DATA_RETENTION_DAYS} days; coin extensions ${MARKET_DATA_RETENTION_COIN_DAYS:-none}; all versions plus checkpoint dependencies"
+log "XYZ archive keep list: ${MARKET_DATA_XYZ_KEEP_COINS:-disabled}"
 # Discover versions even when the active alias uses a host-absolute path that
 # is unavailable inside this container. Never silently skip a broken alias.
 if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \

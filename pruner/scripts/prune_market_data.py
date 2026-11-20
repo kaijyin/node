@@ -93,6 +93,21 @@ def parse_coin_days(value, days):
     return result
 
 
+def parse_xyz_keep(value):
+    """An empty setting disables selective retirement; only XYZ symbols qualify."""
+    if not value:
+        return None
+    coins = value.split(',')
+    if (any(not re.fullmatch(r'xyz:[A-Za-z0-9][A-Za-z0-9._-]*', c) for c in coins)
+            or len(set(coins)) != len(coins)):
+        raise ValueError('invalid or duplicate --xyz-keep symbol')
+    return set(coins)
+
+
+def retired_xyz(coin, xyz_keep):
+    return xyz_keep is not None and coin.startswith('xyz:') and coin not in xyz_keep
+
+
 def bucket_time(name):
     return int(dt.datetime.strptime(name, '%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc).timestamp())
 
@@ -250,7 +265,7 @@ class Session:
         return dict(sequence=sequence, bucket=bucket_time(path.parent.name), offset=16,
                     size=size & 0x7fffffff, coin=coin, kind=kind, periodic=True, segment=generation)
 
-    def plan(self, cutoff_ns, active):
+    def plan(self, cutoff_ns, active, retire=False):
         # Historical manifests keep their final shard IDs after a clean stop.
         # A closed shard is no longer live and may expire in its entirety.
         active = active and not self.commit.get('closed', False)
@@ -258,6 +273,11 @@ class Session:
             if active:
                 raise ValueError('expired session is still in the live manifest')
             return self.old
+        if retire and self.commit.get('closed') is True:
+            return {'version': 1, 'session_id': self.id, 'expired': True,
+                    'reason': 'xyz_not_in_keep_list',
+                    'previous_first_segment': self.old.get('cleanup_from_segment', self.first) if self.old else self.first,
+                    'context_segments': self.old['context_segments'] if self.old else []}
         if not self.last:
             return None
         final_time = self.event(self.location(self.commit['sequence']))[0]
@@ -402,7 +422,7 @@ def atomic_json(path, value):
         os.close(fd)
 
 
-def run(root, days, now_ns, apply, coin_days=None):
+def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
     root = root.resolve(strict=True)
     # The file lives on the shared bind mount, so host migration and container
     # retention coordinate on the same inode rather than separate /tmp locks.
@@ -419,7 +439,7 @@ def run(root, days, now_ns, apply, coin_days=None):
                     'sessions_expired': 0, 'sessions_skipped': [], 'files': 0,
                     'allocated_bytes': 0, 'logical_bytes': 0, 'failures': []}, {}
         try:
-            return run_locked(root, days, now_ns, apply, coin_days)
+            return run_locked(root, days, now_ns, apply, coin_days, xyz_keep)
         finally:
             for reader in _archive_readers.values():
                 reader.close()
@@ -493,7 +513,7 @@ def native_replay_cutoff(root, cutoff):
     return cutoff, None
 
 
-def run_locked(root, days, now_ns, apply, coin_days=None):
+def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
     root = root.resolve(strict=True)
     manifest_path = root / 'manifest.json'
     manifest_text = manifest_path.read_text()
@@ -517,8 +537,11 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
                'files': 0, 'allocated_bytes': 0, 'logical_bytes': 0, 'failures': [],
                'requested_cutoff_ns': requested_cutoff, 'native_mark_seed': native_seed,
                'coin_retention_days': coin_days, 'effective_cutoffs_ns': cutoffs,
-               'native_mark_seeds': seeds, 'shared_cutoff_ns': shared_cutoff}
+               'native_mark_seeds': seeds, 'shared_cutoff_ns': shared_cutoff,
+               'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
+               'xyz_sessions_retired': [], 'xyz_mixed_sessions_retained': []}
     plans, sessions, coins, session_cutoffs, scan_cutoffs = {}, {}, set(), {}, {}
+    retired_sessions, retired_directories, live_coins = set(), set(), set()
     for directory in (root / '.sessions').iterdir():
         if directory.is_symlink() or not directory.is_dir() or not directory.name.isdigit():
             continue
@@ -526,13 +549,24 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
             session = Session(root, directory)
             sessions[session.id] = session
             coins.update(coin_dir(c) for c in session.coins)
+            if xyz_keep is not None and session.commit.get('closed') is not True:
+                live_coins.update(session.coins)
+            excluded = {c for c in session.coins if retired_xyz(c, xyz_keep)}
+            retire = bool(excluded) and len(excluded) == len(session.coins) and session.commit.get('closed') is True
+            if retire:
+                retired_sessions.add(session.id)
+                retired_directories.update(coin_dir(c) for c in excluded)
+                summary['xyz_sessions_retired'].append(session.id)
             # A shared session's index and checkpoints are indivisible.
             duration = max([days] + [coin_days.get(c, days) for c in session.coins])
             session_cutoffs[session.id] = cutoffs[duration]
             for coin in session.coins:
                 name = coin_dir(coin)
                 scan_cutoffs[name] = max(scan_cutoffs.get(name, cutoffs[duration]), cutoffs[duration])
-            plan = session.plan(cutoffs[duration], session.id in active)
+            plan = (session.plan(cutoffs[duration], session.id in active, retire=True) if retire
+                    else session.plan(cutoffs[duration], session.id in active))
+            if excluded and len(excluded) < len(session.coins) and not (plan and plan.get('expired')):
+                summary['xyz_mixed_sessions_retained'].append(session.id)
             if plan:
                 plans[session.id] = plan
                 print(json.dumps({'planned_session': session.id,
@@ -586,7 +620,8 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
         if directory.is_symlink() or not directory.is_dir():
             continue
         for bucket in directory.iterdir():
-            if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or bucket_time(bucket.name) + 300 > scan_cutoffs.get(coin, cutoff) // SECOND:
+            if (bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or
+                    (coin not in retired_directories and bucket_time(bucket.name) + 300 > scan_cutoffs.get(coin, cutoff) // SECOND)):
                 continue
             for entry in os.scandir(bucket):
                 mempool = MEMPOOL.fullmatch(entry.name)
@@ -596,7 +631,7 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
                     if not plan:
                         continue
                     end = (bucket_time(bucket.name) + sessions[sid].meta['saveInterval_s']) * SECOND
-                    if end <= session_cutoffs[sid] and (plan.get('expired') or end <= mempool_boundaries[sid]):
+                    if sid in retired_sessions or (end <= session_cutoffs[sid] and (plan.get('expired') or end <= mempool_boundaries[sid])):
                         remove(Path(entry.path))
                     continue
                 match = DATA.fullmatch(entry.name)
@@ -607,7 +642,7 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
                 if not plan:
                     continue
                 end = (bucket_time(bucket.name) + sessions[sid].meta['saveInterval_s']) * SECOND
-                if end > session_cutoffs[sid]:
+                if sid not in retired_sessions and end > session_cutoffs[sid]:
                     continue
                 path = Path(entry.path)
                 if not plan.get('expired'):
@@ -618,7 +653,10 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
                     if match[3] and int(match[4]) >= plan['checkpoint']['locations'][0]['segment']:
                         continue
                 remove(path)
-    prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs, shared_cutoff)
+    # Unknown session state must never authorize early auxiliary deletion.
+    auxiliary_keep = xyz_keep if not summary['sessions_skipped'] else None
+    prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs, shared_cutoff,
+                    auxiliary_keep, live_coins)
     # Keep small session tombstones: old historical manifests can still open
     # them as empty streams, and late-source buckets remain identifiable.
     # Empty timestamp directories stay in place to avoid racing writer opens.
@@ -634,20 +672,34 @@ def run_locked(root, days, now_ns, apply, coin_days=None):
     return summary, plans
 
 
-def prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs=None, shared_cutoff=None):
+def prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs=None, shared_cutoff=None,
+                    xyz_keep=None, live_coins=()):
     coin_cutoffs = coin_cutoffs or {}
     shared_cutoff = cutoff if shared_cutoff is None else shared_cutoff
     limit = max([cutoff, shared_cutoff, *coin_cutoffs.values()]) // SECOND
+    def retired_directory(name):
+        coin = 'xyz:' + name[4:] if name.startswith('xyz_') else name
+        return retired_xyz(coin, xyz_keep) and coin not in live_coins
+
     for name in ('markPx', 'markPx_computed', 'replicaActions'):
         channel = root / 'replica' / name
         if channel.is_symlink() or not channel.is_dir():
             continue
         for bucket in channel.iterdir():
-            if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or bucket_time(bucket.name) + 300 > limit:
+            if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name):
+                continue
+            recent_bucket = bucket_time(bucket.name) + 300 > limit
+            if recent_bucket and xyz_keep is None:
                 continue
             for path in bucket.iterdir():
                 # A late source event may still be replacing an old bucket.
                 coin = path.name.removesuffix('.jsonl.zst')
+                if name.startswith('markPx') and retired_directory(coin):
+                    if path.name.endswith('.jsonl.zst'):
+                        remove(path)
+                    continue
+                if recent_bucket:
+                    continue
                 boundary = shared_cutoff if coin.startswith('__') else coin_cutoffs.get(coin, cutoff)
                 if (bucket_time(bucket.name) + 300) * SECOND > boundary:
                     continue
@@ -659,6 +711,14 @@ def prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs=None, shared_cut
     address_re = re.compile(r'^0x[0-9a-fA-F]{40}\.(jsonl|snapshot)$')
     for coin in monitor.iterdir():
         if coin.is_symlink() or not coin.is_dir():
+            continue
+        if retired_directory(coin.name):
+            for bucket in coin.iterdir():
+                if bucket.is_symlink() or not bucket.is_dir() or not BUCKET.fullmatch(bucket.name):
+                    continue
+                for path in bucket.iterdir():
+                    if address_re.fullmatch(path.name):
+                        remove(path)
             continue
         boundary = coin_cutoffs.get(coin.name, cutoff)
         limit = boundary // SECOND
@@ -743,6 +803,7 @@ def main():
                         help='Mounted node data directory (defaults to --root parent)')
     parser.add_argument('--days', type=int, default=7)
     parser.add_argument('--coin-days', default='', help='Extensions, e.g. BTC=14,ETH=14,HYPE=14; others use --days')
+    parser.add_argument('--xyz-keep', default='', help='Keep these XYZ contracts; retire closed standalone sessions of other XYZ contracts')
     parser.add_argument('--validate-only', action='store_true', help='Validate retention settings without accessing data')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--now-ns', type=int, help='Fixed time for reproducible offline tests/plans')
@@ -752,6 +813,7 @@ def main():
         parser.error('--days must be positive')
     try:
         coin_days = parse_coin_days(args.coin_days, args.days)
+        xyz_keep = parse_xyz_keep(args.xyz_keep)
     except ValueError as exc:
         parser.error(str(exc))
     if args.validate_only:
@@ -764,7 +826,7 @@ def main():
             return
         now_ns = args.now_ns or time.time_ns()
         if not args.all_versions:
-            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days)
+            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days, xyz_keep)
             if args.plan_output:
                 atomic_json(args.plan_output, {'summary': summary, 'plans': plans})
             print(json.dumps(summary, sort_keys=True), flush=True)
@@ -774,11 +836,13 @@ def main():
         roots, rebased = archive_roots(args.root, args.data_root or args.root.parent)
         print(json.dumps({'event': 'market_archive_cleanup_started',
                           'roots': [str(root) for root in roots], 'rebased_alias': rebased,
-                          'retention_days': args.days, 'coin_retention_days': coin_days, 'apply': args.apply}), flush=True)
+                          'retention_days': args.days, 'coin_retention_days': coin_days,
+                          'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
+                          'apply': args.apply}), flush=True)
         results, failures = [], []
         for root in roots:
             try:
-                summary, plans = run(root, args.days, now_ns, args.apply, coin_days)
+                summary, plans = run(root, args.days, now_ns, args.apply, coin_days, xyz_keep)
                 results.append({'summary': summary, 'plans': plans})
                 print(json.dumps(summary, sort_keys=True), flush=True)
                 if summary['sessions_skipped'] or summary['failures']:
@@ -789,6 +853,7 @@ def main():
                 print(json.dumps(failure), file=sys.stderr, flush=True)
         summary = {'event': 'market_archive_cleanup_completed', 'archive_roots': len(roots),
                    'coin_retention_days': coin_days,
+                   'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
                    'apply': args.apply, 'retention_days': args.days, 'failures': failures,
                    'files': sum(r['summary']['files'] for r in results),
                    'allocated_bytes': sum(r['summary']['allocated_bytes'] for r in results),
