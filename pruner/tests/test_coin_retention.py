@@ -49,8 +49,8 @@ class CoinRetentionTests(unittest.TestCase):
         t = NOW-age*DAY
         coin = coins[0].encode()
         event = struct.pack('<IQQQqqqI', version, sid, 1, 1, t*pruner.SECOND,
-                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + bytes([8 if kind == 10 else 1])
-        stem = 'binance_trades' if kind == 10 else 'binance_bbo'
+                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + bytes([{10: 8, 11: 9}.get(kind, 1)])
+        stem = {10: 'binance_trades', 11: 'alo_request_latency'}.get(kind, 'binance_bbo')
         path = self.payload(f'{coins[0]}/{self.stamp(age)}/{stem}.{sid}.1.hmd', age)
         path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
                          struct.pack('<IIQQ', len(event), pruner.crc(event), 1, sid) + event)
@@ -71,6 +71,15 @@ class CoinRetentionTests(unittest.TestCase):
     def test_v13_original_binance_trades_follow_coin_retention(self):
         keep = self.session(21, ['BTC'], 10, version=13, kind=10)
         expire = self.session(22, ['BTC'], 15, version=13, kind=10)
+        summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertFalse(summary['failures'])
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expire))
+
+    def test_v14_btc_probe_follows_recipient_coin_retention(self):
+        keep = self.session(21, ['ETH'], 10, version=14, kind=11)
+        expire = self.session(22, ['ETH'], 15, version=14, kind=11)
         summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
         self.assertFalse(summary['sessions_skipped'])
         self.assertFalse(summary['failures'])

@@ -156,7 +156,7 @@ class ArchiveSchemaTests(unittest.TestCase):
             session = pruner.Session(root, directory)
             path = root / 'BTC/19700101T000500Z/binance_bbo.42.1.hmd'
             path.parent.mkdir(parents=True)
-            for version in (5, 9, 10, 11, 12, 13, 14):
+            for version in (5, 9, 10, 11, 12, 13, 14, 15):
                 with self.subTest(version=version):
                     data = struct.pack('<IQQQqqqI', version, 42, 1, 1, 100, 101, 102, 3) + b'BTC\x01'
                     wire = (struct.pack('<QII', pruner.FILE_MAGIC, 1, 1) +
@@ -164,7 +164,7 @@ class ArchiveSchemaTests(unittest.TestCase):
                     path.write_bytes(wire)
                     loc = dict(sequence=1, bucket=300, offset=16, size=len(data), coin=0,
                                kind=1, periodic=False, segment=1)
-                    if version == 14:
+                    if version == 15:
                         with self.assertRaisesRegex(ValueError, 'invalid event identity'):
                             session.event(loc, verify=True)
                     else:

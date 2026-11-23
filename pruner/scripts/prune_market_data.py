@@ -22,10 +22,10 @@ from archive_codec import ArchiveFile
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
-DATA = re.compile(r"^(l4_full|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DATA = re.compile(r"^(l4_full|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|alo_request_latency|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd']
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd', 'alo_request_latency.hmd']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
@@ -90,6 +90,21 @@ def parse_coin_days(value, days):
         if coin_dir(coin) in {coin_dir(c) for c in result}:
             raise ValueError('ambiguous coin directory in --coin-days: ' + coin)
         result[coin] = retention
+    return result
+
+
+def parse_address_days(value, days):
+    result = {}
+    if not value:
+        return result
+    for entry in value.split(','):
+        match = re.fullmatch(r'(0x[0-9a-f]{40})=([1-9][0-9]*)', entry.lower())
+        if not match or match[1] in result:
+            raise ValueError('invalid or duplicate --address-days entry: ' + entry)
+        retention = int(match[2])
+        if retention < days:
+            raise ValueError('--address-days must not shorten the default retention')
+        result[match[1]] = retention
     return result
 
 
@@ -249,12 +264,14 @@ class Session:
         if len(data) < 57:
             raise ValueError('truncated event header')
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in range(2, 14) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in range(2, 15) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if length > len(data) - 57 or data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
         if kind == 9 and data[56 + length] not in (5, 6):
             raise ValueError('invalid binary mempool event category')
+        if kind == 11 and (version < 14 or data[56 + length] != 9):
+            raise ValueError('invalid ALO latency event category')
         feed = data[57 + length] if loc['kind'] == 3 else None
         return published, (loc['coin'], loc['kind'], feed)
 
@@ -333,7 +350,7 @@ class Session:
         # Feed/volume/mark records are sparse. Locate them through their small
         # category files instead of scanning millions of L4 index records.
         for coin, name in enumerate(self.coins):
-            wanted = {key for key in targets if key[0] == coin and key[1] in (3, 5, 8) and key not in context}
+            wanted = {key for key in targets if key[0] == coin and key[1] in (3, 5, 8, 11) and key not in context}
             if not wanted:
                 continue
             found = {}
@@ -342,7 +359,7 @@ class Session:
                     continue
                 for entry in os.scandir(bucket):
                     match = DATA.fullmatch(entry.name)
-                    if not match or match[2] != str(self.id) or match[1] not in ('feed', 'volume', 'mark_px') or match[3] or match[6]:
+                    if not match or match[2] != str(self.id) or match[1] not in ('feed', 'volume', 'mark_px', 'alo_request_latency') or match[3] or match[6]:
                         continue
                     path = Path(entry.path)
                     if path.is_symlink():
@@ -355,7 +372,7 @@ class Session:
                         if seq > sequence:
                             break
                         loc = dict(sequence=seq, bucket=bucket_time(bucket.name), offset=offset, size=size,
-                                   coin=coin, kind={'feed': 3, 'volume': 5, 'mark_px': 8}[match[1]], periodic=False, segment=int(match[4]))
+                                   coin=coin, kind={'feed': 3, 'volume': 5, 'mark_px': 8, 'alo_request_latency': 11}[match[1]], periodic=False, segment=int(match[4]))
                         _, key = self.event(loc)
                         if key in wanted and (key not in found or found[key]['sequence'] < seq):
                             found[key] = loc
@@ -375,7 +392,7 @@ class Session:
                     block = source.read((last - begin + 1) * 48)
                     for offset in range(len(block) - 48, -1, -48):
                         loc = self.unpack(block[offset:offset + 48])
-                        if loc['kind'] not in (1, 3, 5, 8):
+                        if loc['kind'] not in (1, 3, 5, 8, 11):
                             continue
                         _, key = self.event(loc)
                         if key in targets and key not in context:
@@ -422,7 +439,7 @@ def atomic_json(path, value):
         os.close(fd)
 
 
-def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
+def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None):
     root = root.resolve(strict=True)
     # The file lives on the shared bind mount, so host migration and container
     # retention coordinate on the same inode rather than separate /tmp locks.
@@ -435,11 +452,12 @@ def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
             # continue on subsequent runs while a long archive migration runs.
             return {'root': str(root), 'apply': apply, 'retention_days': days,
                     'coin_retention_days': coin_days or {},
+                    'address_retention_days': address_days or {},
                     'deferred': 'archive maintenance running', 'sessions_pruned': 0,
                     'sessions_expired': 0, 'sessions_skipped': [], 'files': 0,
                     'allocated_bytes': 0, 'logical_bytes': 0, 'failures': []}, {}
         try:
-            return run_locked(root, days, now_ns, apply, coin_days, xyz_keep)
+            return run_locked(root, days, now_ns, apply, coin_days, xyz_keep, address_days)
         finally:
             for reader in _archive_readers.values():
                 reader.close()
@@ -513,7 +531,7 @@ def native_replay_cutoff(root, cutoff):
     return cutoff, None
 
 
-def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
+def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None):
     root = root.resolve(strict=True)
     manifest_path = root / 'manifest.json'
     manifest_text = manifest_path.read_text()
@@ -522,7 +540,8 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
         raise ValueError('unsupported market-data root')
     active = {s['session_id'] for s in manifest['shards']}
     coin_days = coin_days or {}
-    if days < 1 or any(n < days for n in coin_days.values()):
+    address_days = address_days or {}
+    if days < 1 or any(n < days for n in (*coin_days.values(), *address_days.values())):
         raise ValueError('retention extensions must be at least the positive default')
     cutoffs, seeds = {}, {}
     for duration in sorted({days, *coin_days.values()}):
@@ -530,13 +549,15 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
     requested_cutoff = now_ns - days * 86400 * SECOND
     cutoff, native_seed = cutoffs[days], seeds[days]
     coin_cutoffs = {coin_dir(c): cutoffs[n] for c, n in coin_days.items()}
+    address_cutoffs = {address.lower(): now_ns - n * 86400 * SECOND for address, n in address_days.items()}
     shared_cutoff = min(cutoffs.values())
     summary = {'root': str(root), 'apply': apply, 'retention_days': days,
                'cutoff_utc': dt.datetime.fromtimestamp(cutoff / SECOND, dt.timezone.utc).isoformat(),
                'sessions_pruned': 0, 'sessions_expired': 0, 'sessions_skipped': [],
                'files': 0, 'allocated_bytes': 0, 'logical_bytes': 0, 'failures': [],
                'requested_cutoff_ns': requested_cutoff, 'native_mark_seed': native_seed,
-               'coin_retention_days': coin_days, 'effective_cutoffs_ns': cutoffs,
+               'coin_retention_days': coin_days, 'address_retention_days': address_days,
+               'effective_cutoffs_ns': cutoffs,
                'native_mark_seeds': seeds, 'shared_cutoff_ns': shared_cutoff,
                'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
                'xyz_sessions_retired': [], 'xyz_mixed_sessions_retained': []}
@@ -656,7 +677,7 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
     # Unknown session state must never authorize early auxiliary deletion.
     auxiliary_keep = xyz_keep if not summary['sessions_skipped'] else None
     prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs, shared_cutoff,
-                    auxiliary_keep, live_coins)
+                    auxiliary_keep, live_coins, address_cutoffs)
     # Keep small session tombstones: old historical manifests can still open
     # them as empty streams, and late-source buckets remain identifiable.
     # Empty timestamp directories stay in place to avoid racing writer opens.
@@ -673,8 +694,9 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None):
 
 
 def prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs=None, shared_cutoff=None,
-                    xyz_keep=None, live_coins=()):
+                    xyz_keep=None, live_coins=(), address_cutoffs=None):
     coin_cutoffs = coin_cutoffs or {}
+    address_cutoffs = address_cutoffs or {}
     shared_cutoff = cutoff if shared_cutoff is None else shared_cutoff
     limit = max([cutoff, shared_cutoff, *coin_cutoffs.values()]) // SECOND
     def retired_directory(name):
@@ -688,76 +710,83 @@ def prune_auxiliary(root, cutoff, remove, summary, coin_cutoffs=None, shared_cut
         for bucket in channel.iterdir():
             if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name):
                 continue
-            recent_bucket = bucket_time(bucket.name) + 300 > limit
+            bucket_end = bucket_time(bucket.name) + 300
+            recent_bucket = bucket_end > limit
             if recent_bucket and xyz_keep is None:
                 continue
             for path in bucket.iterdir():
                 # A late source event may still be replacing an old bucket.
-                coin = path.name.removesuffix('.jsonl.zst')
-                if name.startswith('markPx') and retired_directory(coin):
+                identity = path.name.removesuffix('.jsonl.zst')
+                if name.startswith('markPx') and retired_directory(identity):
                     if path.name.endswith('.jsonl.zst'):
                         remove(path)
                     continue
                 if recent_bucket:
                     continue
-                boundary = shared_cutoff if coin.startswith('__') else coin_cutoffs.get(coin, cutoff)
-                if (bucket_time(bucket.name) + 300) * SECOND > boundary:
+                boundary = shared_cutoff if identity.startswith('__') else coin_cutoffs.get(identity, cutoff)
+                if name == 'replicaActions':
+                    boundary = min(boundary, address_cutoffs.get(identity.lower(), boundary))
+                if bucket_end * SECOND > boundary:
                     continue
                 if path.name.endswith('.jsonl.zst') and not path.is_symlink() and path.stat().st_mtime_ns < boundary:
                     remove(path)
     monitor = root / 'monitor_address'
     if monitor.is_symlink() or not monitor.is_dir():
         return
-    address_re = re.compile(r'^0x[0-9a-fA-F]{40}\.(jsonl|snapshot)$')
     for coin in monitor.iterdir():
-        if coin.is_symlink() or not coin.is_dir():
+        if not coin.is_symlink() and coin.is_dir():
+            prune_monitor_coin(coin, coin_cutoffs.get(coin.name, cutoff), address_cutoffs,
+                               retired_directory(coin.name), remove, summary)
+
+
+def prune_monitor_coin(coin, coin_cutoff, address_cutoffs, retired, remove, summary):
+    address_file = re.compile(r'^0x[0-9a-fA-F]{40}\.(jsonl|snapshot)$')
+    anchors = {}
+    retained_on_retired_coin = set()
+    for bucket in sorted(coin.iterdir(), reverse=True):
+        if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or not bucket.is_dir():
             continue
-        if retired_directory(coin.name):
-            for bucket in coin.iterdir():
-                if bucket.is_symlink() or not bucket.is_dir() or not BUCKET.fullmatch(bucket.name):
-                    continue
-                for path in bucket.iterdir():
-                    if address_re.fullmatch(path.name):
-                        remove(path)
+        bucket_end = (bucket_time(bucket.name) + 3600) * SECOND
+        if not retired and bucket_end > coin_cutoff:
             continue
-        boundary = coin_cutoffs.get(coin.name, cutoff)
-        limit = boundary // SECOND
-        anchors = {}
-        old = []
-        for bucket in sorted(coin.iterdir(), reverse=True):
-            if bucket.is_symlink() or not BUCKET.fullmatch(bucket.name) or bucket_time(bucket.name) + 3600 > limit:
+        for path in bucket.iterdir():
+            if path.is_symlink() or not address_file.fullmatch(path.name):
                 continue
-            old.append(bucket)
-            for path in bucket.iterdir():
-                if path.is_symlink() or not address_re.fullmatch(path.name) or path.suffix != '.snapshot':
-                    continue
-                address = path.stem
-                if address not in anchors:
-                    # Publication is atomic; an incomplete/corrupt baseline
-                    # protects that address's history rather than deleting it.
-                    try:
-                        with ArchiveFile(path) as source:
-                            value = json.loads(source.read())
-                        if (not isinstance(value, dict) or value.get('schema_version') != 1 or
-                                value.get('channel') != 'monitorSnapshot' or
-                                value.get('monitor_address', '').lower() != address.lower() or
-                                coin_dir(value.get('coin', '')) != coin.name or
-                                not isinstance(value.get('position'), dict) or
-                                not isinstance(value.get('openOrders'), list) or
-                                not isinstance(value.get('local_time_ns'), int) or
-                                not 0 < value['local_time_ns'] < boundary):
-                            raise ValueError('invalid monitor checkpoint identity or state')
-                        anchors[address] = bucket.name
-                    except (OSError, ValueError):
-                        anchors[address] = ''
-                        summary['failures'].append('invalid monitor checkpoint: ' + str(path))
-        for bucket in old:
-            for path in bucket.iterdir():
-                if path.is_symlink() or not address_re.fullmatch(path.name):
-                    continue
-                anchor = anchors.get(path.stem)
-                if anchor and bucket.name < anchor and path.stat().st_mtime_ns < boundary:
+            address = path.stem.lower()
+            if retired and address not in address_cutoffs:
+                remove(path)
+                continue
+            boundary = min(coin_cutoff, address_cutoffs.get(address, coin_cutoff))
+            if bucket_end > boundary:
+                if retired:
+                    retained_on_retired_coin.add(address)
+                continue
+            # A retired market only needs a baseline while it has in-window records.
+            if retired and address not in retained_on_retired_coin:
+                if path.stat().st_mtime_ns < boundary:
                     remove(path)
+                continue
+            # Newest buckets come first. Keep the last pre-window snapshot and
+            # every event from its bucket forward, separately for each address.
+            if address not in anchors and path.suffix == '.snapshot':
+                try:
+                    with ArchiveFile(path) as source:
+                        value = json.loads(source.read())
+                    if (not isinstance(value, dict) or value.get('schema_version') != 1 or
+                            value.get('channel') != 'monitorSnapshot' or
+                            value.get('monitor_address', '').lower() != address or
+                            coin_dir(value.get('coin', '')) != coin.name or
+                            not isinstance(value.get('position'), dict) or
+                            not isinstance(value.get('openOrders'), list) or
+                            not isinstance(value.get('local_time_ns'), int) or
+                            not 0 < value['local_time_ns'] < boundary):
+                        raise ValueError('invalid monitor checkpoint identity or state')
+                    anchors[address] = bucket.name
+                except (OSError, ValueError):
+                    anchors[address] = ''
+                    summary['failures'].append('invalid monitor checkpoint: ' + str(path))
+            if anchors.get(address) and bucket.name < anchors[address] and path.stat().st_mtime_ns < boundary:
+                remove(path)
 
 
 def archive_roots(active_path, data_root):
@@ -803,6 +832,7 @@ def main():
                         help='Mounted node data directory (defaults to --root parent)')
     parser.add_argument('--days', type=int, default=7)
     parser.add_argument('--coin-days', default='', help='Extensions, e.g. BTC=14,ETH=14,HYPE=14; others use --days')
+    parser.add_argument('--address-days', default='', help='Per-address extensions for replicaActions and monitor_address, as 0x<40 hex digits>=days')
     parser.add_argument('--xyz-keep', default='', help='Keep these XYZ contracts; retire closed standalone sessions of other XYZ contracts')
     parser.add_argument('--validate-only', action='store_true', help='Validate retention settings without accessing data')
     parser.add_argument('--apply', action='store_true')
@@ -813,6 +843,7 @@ def main():
         parser.error('--days must be positive')
     try:
         coin_days = parse_coin_days(args.coin_days, args.days)
+        address_days = parse_address_days(args.address_days, args.days)
         xyz_keep = parse_xyz_keep(args.xyz_keep)
     except ValueError as exc:
         parser.error(str(exc))
@@ -826,7 +857,7 @@ def main():
             return
         now_ns = args.now_ns or time.time_ns()
         if not args.all_versions:
-            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days, xyz_keep)
+            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days)
             if args.plan_output:
                 atomic_json(args.plan_output, {'summary': summary, 'plans': plans})
             print(json.dumps(summary, sort_keys=True), flush=True)
@@ -837,12 +868,13 @@ def main():
         print(json.dumps({'event': 'market_archive_cleanup_started',
                           'roots': [str(root) for root in roots], 'rebased_alias': rebased,
                           'retention_days': args.days, 'coin_retention_days': coin_days,
+                          'address_retention_days': address_days,
                           'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
                           'apply': args.apply}), flush=True)
         results, failures = [], []
         for root in roots:
             try:
-                summary, plans = run(root, args.days, now_ns, args.apply, coin_days, xyz_keep)
+                summary, plans = run(root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days)
                 results.append({'summary': summary, 'plans': plans})
                 print(json.dumps(summary, sort_keys=True), flush=True)
                 if summary['sessions_skipped'] or summary['failures']:
@@ -853,6 +885,7 @@ def main():
                 print(json.dumps(failure), file=sys.stderr, flush=True)
         summary = {'event': 'market_archive_cleanup_completed', 'archive_roots': len(roots),
                    'coin_retention_days': coin_days,
+                   'address_retention_days': address_days,
                    'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
                    'apply': args.apply, 'retention_days': args.days, 'failures': failures,
                    'files': sum(r['summary']['files'] for r in results),

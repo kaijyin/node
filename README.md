@@ -119,9 +119,13 @@ Hunter 的 alpha1、alpha2 和
 
 `pruner` 每 5 分钟运行一次。Compose 默认将行情归档保留最近 5 天，
 仅 BTC 通过 `MARKET_DATA_RETENTION_COIN_DAYS=BTC=14` 延长至 14 天；ETH 保留 5 天。
+`MARKET_DATA_RETENTION_ADDRESS_DAYS=0xe2990ce029db870c805e90a1a8a1d8a1c52255d6=30`
+将 55d6 的链上请求和回执（`replicaActions`）以及已采集的成交、订单和仓位记录
+（`monitor_address`）保留 30 天。地址监控采用地址和合约两者中较长的窗口，并保留回放所需的起始快照。
 `MARKET_DATA_XYZ_KEEP_COINS=xyz:NVDA,xyz:SKHX` 固定保留这两个股票合约。
 其他 `xyz` 合约的独立会话在确认关闭后立即过期清理，并删除停止采集合约的
-专属价格与地址监控归档；仍在写入的会话受保护。与其他币种共用索引、检查点的
+专属价格与普通地址监控归档。单独配置过保留期的地址在这些合约上也按地址窗口清理。
+仍在写入的会话受保护。与其他币种共用索引、检查点的
 会话按原有保留窗口整体清理，避免损坏其他币种回放。留空该变量关闭名单规则。
 清理范围包括配置的 `MARKET_DATA_PATH` 以及数据目录下的 `market-data-v<版本>-<UTC时间>` 目录。
 宿主机绝对软链接在容器内不可访问时，程序会解析到挂载目录中的同名归档，
@@ -148,6 +152,7 @@ ABCI 完成状态仍保留 120 分钟，未完成状态、节点数据库及其�
 docker compose exec pruner python3 /home/hluser/scripts/prune_market_data.py \
   --root /home/hluser/hl/data/market-data --data-root /home/hluser/hl/data \
   --all-versions --days 5 --coin-days BTC=14 --xyz-keep xyz:NVDA,xyz:SKHX \
+  --address-days 0xe2990ce029db870c805e90a1a8a1d8a1c52255d6=30 \
   --plan-output /tmp/market-retention-plan.json
 ```
 

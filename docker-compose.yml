@@ -83,7 +83,8 @@ services:
       MARKET_DATA_PATH: /home/hluser/hl/data/market-data
       MARKET_DATA_RETENTION_DAYS: ${MARKET_DATA_RETENTION_DAYS:-5}
       MARKET_DATA_RETENTION_COIN_DAYS: ${MARKET_DATA_RETENTION_COIN_DAYS:-BTC=14}
-      MARKET_DATA_XYZ_KEEP_COINS: ${MARKET_DATA_XYZ_KEEP_COINS:-xyz:NVDA,xyz:SKHX}
+      MARKET_DATA_RETENTION_ADDRESS_DAYS: ${MARKET_DATA_RETENTION_ADDRESS_DAYS:-0xe2990ce029db870c805e90a1a8a1d8a1c52255d6=30}
+      MARKET_DATA_XYZ_KEEP_COINS: ${MARKET_DATA_XYZ_KEEP_COINS:-xyz:NVDA,xyz:SKHX,xyz:ANT}
     depends_on:
       node:
         condition: service_started
@@ -184,7 +185,7 @@ services:
       - --streams
       - l4Book,triggerOrders,trailingOrders,twapOrders,l4_full,fills,user,replicaActions,markPx,mempool_txn,blockBundles,liquidationRisk
       - --coins
-      - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,XPL,STRK,WLD,CHIP,AERO,TIA,ONDO,CFX,ZK,INJ,xyz:NVDA
+      - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,XPL,STRK,WLD,CHIP,AERO,TIA,ONDO,CFX,ZK,INJ,xyz:NVDA,xyz:ANT
     volumes:
       - type: bind
         source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
