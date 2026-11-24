@@ -117,12 +117,12 @@ Hunter 的 alpha1、alpha2 和
 
 ### 定时清理
 
-`pruner` 每 5 分钟运行一次。Compose 默认将行情归档保留最近 5 天，
-仅 BTC 通过 `MARKET_DATA_RETENTION_COIN_DAYS=BTC=14` 延长至 14 天；ETH 保留 5 天。
+`pruner` 每 5 分钟运行一次。Compose 通过 `MARKET_DATA_RETENTION_COIN_DAYS` 将 BTC、ETH、SOL、XRP、ZEC、NEAR、
+`xyz:NVDA`、`xyz:SKHX` 和 `xyz:ANT` 的行情归档保留 14 天，其他在采合约默认保留 5 天。
 `MARKET_DATA_RETENTION_ADDRESS_DAYS=0xe2990ce029db870c805e90a1a8a1d8a1c52255d6=30`
 将 55d6 的链上请求和回执（`replicaActions`）以及已采集的成交、订单和仓位记录
 （`monitor_address`）保留 30 天。地址监控采用地址和合约两者中较长的窗口，并保留回放所需的起始快照。
-`MARKET_DATA_XYZ_KEEP_COINS=xyz:NVDA,xyz:SKHX` 固定保留这两个股票合约。
+`MARKET_DATA_XYZ_KEEP_COINS=xyz:NVDA,xyz:SKHX,xyz:ANT` 指定继续归档的三个股票合约。
 其他 `xyz` 合约的独立会话在确认关闭后立即过期清理，并删除停止采集合约的
 专属价格与普通地址监控归档。单独配置过保留期的地址在这些合约上也按地址窗口清理。
 仍在写入的会话受保护。与其他币种共用索引、检查点的
@@ -144,16 +144,16 @@ inode、大小、mtime/ctime。通过只读 `/host/proc` 检查宿主机全部�
 进程检查不完整时中止原始行情清理。此检查需要容器的 `SYS_PTRACE` 能力，
 但不使用宿主机 PID namespace。cron 会传递 `NODE_PROC_PATH`。
 ABCI 完成状态仍保留 120 分钟，未完成状态、节点数据库及其他诊断数据不适用原始行情保留规则；
-行情归档继续按上述 5 天及 BTC 14 天规则独立保留。
+行情归档按上述合约保留期独立清理。
 
 先查看清理计划（省略 `--apply` 不会删除数据）：
 
 ```bash
-docker compose exec pruner python3 /home/hluser/scripts/prune_market_data.py \
-  --root /home/hluser/hl/data/market-data --data-root /home/hluser/hl/data \
-  --all-versions --days 5 --coin-days BTC=14 --xyz-keep xyz:NVDA,xyz:SKHX \
-  --address-days 0xe2990ce029db870c805e90a1a8a1d8a1c52255d6=30 \
-  --plan-output /tmp/market-retention-plan.json
+docker compose exec pruner sh -c 'python3 /home/hluser/scripts/prune_market_data.py \
+  --root "$MARKET_DATA_PATH" --data-root /home/hluser/hl/data --all-versions \
+  --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS" \
+  --xyz-keep "$MARKET_DATA_XYZ_KEEP_COINS" --address-days "$MARKET_DATA_RETENTION_ADDRESS_DAYS" \
+  --plan-output /tmp/market-retention-plan.json'
 ```
 
 ### Live ABCI peer 记录
