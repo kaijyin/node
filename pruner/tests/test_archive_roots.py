@@ -174,36 +174,47 @@ class ArchiveSchemaTests(unittest.TestCase):
                             session.event(loc, verify=True)
 
     def test_v11_retention_preserves_mark_at_checkpoint_and_removes_older_mark(self):
-        self.check_v11_retention(False)
+        self.check_sparse_retention(False)
 
     def test_compressed_v11_retention_preserves_checkpoints(self):
-        self.check_v11_retention(True)
+        self.check_sparse_retention(True)
 
     def test_extended_v11_retention_preserves_checkpoint_and_sparse_context(self):
-        self.check_v11_retention(True, days=7, coin_days={'BTC': 14}, elapsed_days=14)
+        self.check_sparse_retention(True, days=7, coin_days={'BTC': 14}, elapsed_days=14)
 
-    def check_v11_retention(self, compressed, days=1, coin_days=None, elapsed_days=1):
+    def test_v14_retention_uses_only_measured_probes(self):
+        for measured_sequences in ({1}, {4}):
+            with self.subTest(measured_sequences=measured_sequences):
+                self.check_sparse_retention(False, measured_probes=measured_sequences)
+
+    def check_sparse_retention(self, compressed, days=1, coin_days=None, elapsed_days=1, measured_probes=None):
+        version = 11 if measured_probes is None else 14
+        context_kind = 8 if measured_probes is None else 11
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             directory = root / '.sessions/42'
             (directory / 'index').mkdir(parents=True)
             (root / 'manifest.json').write_text(json.dumps(dict(
-                schema_version=11, journal_layout='time-bucket-v3', shards=[dict(session_id=42)])))
+                schema_version=version, journal_layout='time-bucket-v3', shards=[dict(session_id=42)])))
             (directory / 'session.json').write_text(json.dumps(dict(
                 layout='time-bucket-v3', session_id=42, coins=['BTC'], saveInterval_s=300,
-                mark_px_enabled=True)))
+                mark_px_enabled=context_kind == 8, alo_probe_enabled=context_kind == 11)))
             (directory / 'commit.json').write_text(json.dumps(dict(
                 session_id=42, last_segment=3, sequence=5)))
             session = pruner.Session(root, directory)
 
             def event(sequence, seconds, kind, segment, periodic=False):
                 bucket = seconds // 300 * 300
-                tag = {1: 1, 4: 0, 6: 2, 8: 7}[kind]
+                tag = {1: 1, 4: 0, 6: 2, 8: 7, 11: 9}[kind]
                 stamp = seconds * pruner.SECOND
-                data = struct.pack('<IQQQqqqI', 11, 42, sequence, 1,
+                data = struct.pack('<IQQQqqqI', version, 42, sequence, 1,
                                    stamp, stamp, stamp, 3) + b'BTC' + bytes([tag])
                 if kind == 8:
                     data += struct.pack('<qqQBB', 10000000000, stamp, sequence, 0, 0)
+                if kind == 11:
+                    reason = b'' if sequence in measured_probes else b'probe_withdrawal_unconfirmed'
+                    block, oid = (1530, sequence) if not reason else (0, 0)
+                    data += struct.pack('<qqqQI', 1000, 30, block, oid, len(reason)) + reason + bytes(32)
                 loc = dict(sequence=sequence, bucket=bucket, offset=16, size=len(data),
                            coin=0, kind=kind, periodic=periodic, segment=segment)
                 path = session.path(loc)
@@ -217,12 +228,12 @@ class ArchiveSchemaTests(unittest.TestCase):
                 path.write_bytes(wire)
                 return loc
 
-            old_mark = event(1, 100, 8, 1)
-            checkpoint_mark = event(2, 400, 8, 2)
+            old_context = event(1, 100, context_kind, 1)
+            boundary_context = event(2, 400, context_kind, 2)
             boundary = event(3, 600, 1, 2)
-            new_mark = event(4, 900, 8, 3)
+            latest_context = event(4, 900, context_kind, 3)
             final = event(5, 1000, 1, 3)
-            for segment, rows in ((1, [old_mark]), (2, [checkpoint_mark, boundary]), (3, [new_mark, final])):
+            for segment, rows in ((1, [old_context]), (2, [boundary_context, boundary]), (3, [latest_context, final])):
                 header = struct.pack('<QIIQ', pruner.INDEX_MAGIC, 2, 0, rows[0]['sequence'])
                 wire = header + struct.pack('<II', pruner.crc(header), 0)
                 for loc in rows:
@@ -239,19 +250,23 @@ class ArchiveSchemaTests(unittest.TestCase):
             latest_positions = event(5, 1000, 6, 3, True)
             (directory / 'latest_snapshot.json').write_text(json.dumps(dict(
                 session_id=42, cutoff_sequence=5, locations=[latest_book],
-                positions=[latest_positions], context=[new_mark])))
+                positions=[latest_positions], context=[latest_context])))
             summary, _ = pruner.run(root, days, (elapsed_days * 86400 + 700) * pruner.SECOND, True, coin_days)
             self.assertEqual(summary['sessions_skipped'], [])
             self.assertEqual(summary['sessions_pruned'], 1)
             retained = json.loads((directory / 'retention.json').read_text())
-            self.assertEqual(retained['checkpoint']['context'], [checkpoint_mark])
+            if measured_probes is None:
+                expected = [boundary_context]
+            else:
+                expected = [old_context] if 1 in measured_probes else []
+            self.assertEqual(retained['checkpoint']['context'], expected)
             self.assertEqual(retained['checkpoint']['locations'], [older_book])
             self.assertEqual(retained['checkpoint']['positions'], [older_positions])
-            self.assertFalse(session.path(old_mark).exists())
-            self.assertTrue(session.path(checkpoint_mark).exists())
-            self.assertTrue(session.path(new_mark).exists())
+            self.assertEqual(session.path(old_context).exists(), old_context in expected)
+            self.assertTrue(session.path(latest_context).exists())
             reopened = pruner.Session(root, directory)
-            self.assertEqual(reopened.event(checkpoint_mark, verify=True)[0], 400 * pruner.SECOND)
+            for location in expected:
+                self.assertEqual(reopened.event(location, verify=True, checkpoint_context=True)[1], (0, context_kind, None))
 
 
 if __name__ == '__main__':

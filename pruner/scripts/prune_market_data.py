@@ -234,7 +234,7 @@ class Session:
             raise ValueError('refusing payload symlink')
         return path
 
-    def event(self, loc, verify=False):
+    def event(self, loc, verify=False, *, checkpoint_context=False):
         path = self.path(loc)
         if loc['kind'] == 7:
             if loc['size'] > 512 * 1024 * 1024 or loc['periodic']:
@@ -272,6 +272,10 @@ class Session:
             raise ValueError('invalid binary mempool event category')
         if kind == 11 and (version < 14 or data[56 + length] != 9):
             raise ValueError('invalid ALO latency event category')
+        if kind == 11 and checkpoint_context:
+            nonce, delay, block_time, oid, reason_size = struct.unpack_from('<qqqQI', data, 57 + length)
+            if reason_size or not oid or nonce <= 0 or delay < 0 or block_time - nonce < delay:
+                return published, None
         feed = data[57 + length] if loc['kind'] == 3 else None
         return published, (loc['coin'], loc['kind'], feed)
 
@@ -343,9 +347,13 @@ class Session:
         context = {}
         targets = set()
         for loc in latest['context']:
-            _, key = self.event(loc)
-            targets.add(key)
-            if loc['sequence'] <= sequence:
+            _, key = self.event(loc, checkpoint_context=True)
+            if loc['kind'] == 11:
+                # Older checkpoints may point to a status instead of a measurement.
+                targets.add((loc['coin'], 11, None))
+            elif key is not None:
+                targets.add(key)
+            if key is not None and loc['sequence'] <= sequence:
                 context[key] = loc
         # Feed/volume/mark records are sparse. Locate them through their small
         # category files instead of scanning millions of L4 index records.
@@ -373,11 +381,14 @@ class Session:
                             break
                         loc = dict(sequence=seq, bucket=bucket_time(bucket.name), offset=offset, size=size,
                                    coin=coin, kind={'feed': 3, 'volume': 5, 'mark_px': 8, 'alo_request_latency': 11}[match[1]], periodic=False, segment=int(match[4]))
-                        _, key = self.event(loc)
+                        _, key = self.event(loc, checkpoint_context=True)
                         if key in wanted and (key not in found or found[key]['sequence'] < seq):
                             found[key] = loc
                         offset += 24 + size
             context.update(found)
+        # The sparse probe files cover the available measurements. A retained
+        # boundary before the first measurement can legitimately omit this context.
+        targets = {key for key in targets if key[1] != 11}
         cut_loc = self.location(sequence)
         segment = cut_loc['segment']
         for index in range(segment, self.first - 1, -1):
@@ -392,7 +403,7 @@ class Session:
                     block = source.read((last - begin + 1) * 48)
                     for offset in range(len(block) - 48, -1, -48):
                         loc = self.unpack(block[offset:offset + 48])
-                        if loc['kind'] not in (1, 3, 5, 8, 11):
+                        if loc['kind'] not in (1, 3, 5, 8):
                             continue
                         _, key = self.event(loc)
                         if key in targets and key not in context:
@@ -400,8 +411,8 @@ class Session:
                     last = begin - 1
         if self.old:
             for loc in self.old['checkpoint']['context']:
-                _, key = self.event(loc)
-                if loc['sequence'] <= sequence and key not in context:
+                _, key = self.event(loc, checkpoint_context=True)
+                if key is not None and loc['sequence'] <= sequence and key not in context:
                     context[key] = loc
         if not targets <= context.keys():
             raise ValueError('checkpoint context is incomplete')
