@@ -79,6 +79,24 @@ class AddressRetentionTests(unittest.TestCase):
         self.assertTrue(ordinary_anchor.exists())
         self.assertFalse(ordinary_old.exists())
 
+    def test_file_and_inline_rules_apply_together(self):
+        policy = self.root / 'address_days.txt'
+        addresses = [f'0x{i:040x}' for i in range(58)]
+        policy.write_text('# BTC makers\n\n' + ''.join(f'{addr}=20\n' for addr in addresses))
+        days = pruner.parse_address_days(f'{ADDRESS}=60', 5, policy)
+        self.assertEqual(days, {ADDRESS: 60, **dict.fromkeys(addresses, 20)})
+
+    def test_missing_empty_invalid_and_conflicting_files_fail_closed(self):
+        policy = self.root / 'address_days.txt'
+        with self.assertRaises(FileNotFoundError):
+            pruner.parse_address_days('', 5, policy)
+        for bad in ('', '   # no rules\n', 'bad=20', f'{OTHER}=4',
+                    f'{OTHER}=20\n{OTHER.upper()}=30', f'{ADDRESS.upper()}=20'):
+            with self.subTest(value=bad):
+                policy.write_text(bad)
+                with self.assertRaises(ValueError):
+                    pruner.parse_address_days(f'{ADDRESS}=60', 5, policy)
+
     def test_address_parser_checks_the_full_address_and_window(self):
         self.assertEqual(pruner.parse_address_days('', 5), {})
         self.assertEqual(pruner.parse_address_days(f'{ADDRESS.upper()}=30,{OTHER}=5', 5), {ADDRESS: 30, OTHER: 5})

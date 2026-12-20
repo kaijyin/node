@@ -878,6 +878,7 @@ class PeerGuardFlowTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             deploy_lock = Path(temporary) / "deploy.lock"
             guard = object.__new__(PeerGuard)
+            guard.config = config(Path(temporary))
             guard.network = Mock()
             with deploy_lock.open("w") as handle, patch("peer_guard.DEPLOY_LOCK_PATH", deploy_lock):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -889,6 +890,7 @@ class PeerGuardFlowTest(unittest.TestCase):
     def test_manual_switch_without_connected_peer_waits_for_new_session(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             guard = object.__new__(PeerGuard)
+            guard.config = config(Path(temporary))
             guard.network = Mock()
             guard.network.node_identity.return_value = ("container", 123)
             guard.network.peer_ip.return_value = None
@@ -1105,6 +1107,7 @@ class PeerGuardFlowTest(unittest.TestCase):
     def test_manual_selection_does_not_close_an_unexpected_peer(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             guard = object.__new__(PeerGuard)
+            guard.config = config(Path(temporary))
             guard.network = Mock()
             guard.network.node_identity.return_value = ("container", 123)
             guard.network.peer_ip.return_value = "2.2.2.2"

@@ -121,6 +121,10 @@ Hunter 的 alpha1、alpha2 和
 ETH、SOL、XRP、ZEC、NEAR、`xyz:NVDA`、`xyz:SKHX` 和 `xyz:ANT` 的行情归档保留 7 天，其他在采合约默认保留 5 天。
 `MARKET_DATA_RETENTION_ADDRESS_DAYS` 将 55d6、账号 1（6b11）和账号 2（5dd7）的链上请求和回执
 （`replicaActions`）以及已采集的成交、订单和仓位记录（`monitor_address`）保留 60 天。
+2026-12-20 入榜的 59 个 BTC 做市地址中，55d6 沿用 60 天规则，其余 58 个滚动保留 20 天。
+清理器通过 `MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE` 读取只读挂载的
+[`pruner/market_data_address_days.txt`](pruner/market_data_address_days.txt)，每行填一个 `地址=天数`。
+文件与环境变量的地址不能重复。文件缺失、为空或规则无效时，本轮清理会在删除前停止。
 地址监控采用地址和合约两者中较长的窗口，并保留回放所需的起始快照。
 `MARKET_DATA_XYZ_KEEP_COINS=xyz:NVDA,xyz:SKHX,xyz:ANT` 指定继续归档的三个股票合约。
 其他 `xyz` 合约的独立会话在确认关闭后立即过期清理，并删除停止采集合约的
@@ -153,6 +157,7 @@ docker compose exec pruner sh -c 'python3 /home/hluser/scripts/prune_market_data
   --root "$MARKET_DATA_PATH" --data-root /home/hluser/hl/data --all-versions \
   --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS" \
   --xyz-keep "$MARKET_DATA_XYZ_KEEP_COINS" --address-days "$MARKET_DATA_RETENTION_ADDRESS_DAYS" \
+  --address-days-file "$MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE" \
   --plan-output /tmp/market-retention-plan.json'
 ```
 
@@ -177,8 +182,17 @@ session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使
 连续 1 分钟稳态后为每个 peer 采集 15 分钟分布、直到完成 20 个唯一 peer，见
 [`peer_latency/README.md`](peer_latency/README.md)。
 
-正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每 15 分钟执行同一
-检查。只有实际清空 ABCI/EVM 状态的 fresh deploy 才先自由追块 5 分钟；普通部署、
+正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每 15 分钟执行同一检查。
+
+**固定单上游时只监控。** 当 `override_gossip_config.json` 中的 `root_node_ips`
+去重后只有一个 IP，`reserved_peer_ips` 为空且 `try_new_peers` 为 `false` 时，
+巡检记录延迟和 mempool 状态，`peer_policy.mode` 为 `monitor_only`。
+即使检查结果为 `rejected`，实际动作仍为 `keep_peer`。没有新鲜的完整窗口时记录日志，
+等下次巡检。此模式下不执行断连、禁连或自动重部署，手动 `--switch` 也会跳过。
+上游自行断开后，节点仍可按原有机制重连。
+
+以下切换和重部署规则适用于有其他上游候选或开启节点发现的配置。
+只有实际清空 ABCI/EVM 状态的 fresh deploy 才先自由追块 5 分钟。普通部署、
 定时检查和换 peer 都直接从 `data/node_fast_block_times/YYYYMMDD` 尾部读取当前
 session 最近完整、连续、无过滤的 1 分钟 `node_ingress`，不回读整个 session。
 每条 summary 同时保存 `recent_window`（最近 1 分钟，用于切换判断）和

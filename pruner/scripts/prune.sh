@@ -42,6 +42,9 @@ validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
 market_args=(--root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions
     --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS"
     --address-days "$MARKET_DATA_RETENTION_ADDRESS_DAYS" --xyz-keep "$MARKET_DATA_XYZ_KEEP_COINS")
+if [[ -n "${MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE:-}" ]]; then
+    market_args+=(--address-days-file "$MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE")
+fi
 python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
     "${market_args[@]}" --validate-only || exit 2
 

@@ -93,11 +93,16 @@ def parse_coin_days(value, days):
     return result
 
 
-def parse_address_days(value, days):
+def parse_address_days(value, days, path=None):
     result = {}
-    if not value:
-        return result
-    for entry in value.split(','):
+    entries = value.split(',') if value else []
+    if path is not None:
+        lines = (line.strip() for line in path.read_text(encoding='utf-8').splitlines())
+        extra = [line for line in lines if line and not line.startswith('#')]
+        if not extra:
+            raise ValueError(f'empty address retention file: {path}')
+        entries.extend(extra)
+    for entry in entries:
         match = re.fullmatch(r'(0x[0-9a-f]{40})=([1-9][0-9]*)', entry.lower())
         if not match or match[1] in result:
             raise ValueError('invalid or duplicate --address-days entry: ' + entry)
@@ -844,6 +849,8 @@ def main():
     parser.add_argument('--days', type=int, default=7)
     parser.add_argument('--coin-days', default='', help='Extensions, e.g. BTC=14,ETH=14,HYPE=14; others use --days')
     parser.add_argument('--address-days', default='', help='Per-address extensions for replicaActions and monitor_address, as 0x<40 hex digits>=days')
+    parser.add_argument('--address-days-file', type=Path,
+                        help='Additional address extensions, one 0x<40 hex digits>=days entry per line')
     parser.add_argument('--xyz-keep', default='', help='Keep these XYZ contracts; retire closed standalone sessions of other XYZ contracts')
     parser.add_argument('--validate-only', action='store_true', help='Validate retention settings without accessing data')
     parser.add_argument('--apply', action='store_true')
@@ -854,9 +861,9 @@ def main():
         parser.error('--days must be positive')
     try:
         coin_days = parse_coin_days(args.coin_days, args.days)
-        address_days = parse_address_days(args.address_days, args.days)
+        address_days = parse_address_days(args.address_days, args.days, args.address_days_file)
         xyz_keep = parse_xyz_keep(args.xyz_keep)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         parser.error(str(exc))
     if args.validate_only:
         return

@@ -67,6 +67,35 @@ class ArchiveDiscoveryTests(unittest.TestCase):
         self.assertIn('"archive_roots": 2', result.stdout)
         self.assertIn('"failures": []', result.stdout)
 
+    def test_cron_entrypoint_honors_file_and_inline_address_days(self):
+        root, old, _ = self.archive('market-data')
+        short, maker, extended = (f'0x{i:040x}' for i in range(3))
+        policy = self.root / 'addresses.txt'
+        self.env.update(MARKET_DATA_RETENTION_DAYS='5',
+                        MARKET_DATA_RETENTION_ADDRESS_DAYS=f'{extended}=60',
+                        MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE=str(policy))
+        expected = {}
+        for age in (10, 25):
+            ts = time.time() - age * 86400
+            bucket = time.strftime('%Y%m%dT%H0000Z', time.gmtime(ts))
+            for address, days in ((short, 5), (maker, 20), (extended, 60)):
+                path = root / 'replica/replicaActions' / bucket / f'{address}.jsonl.zst'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'fixture')
+                os.utime(path, (ts, ts))
+                expected[path] = age < days
+
+        def run():
+            return subprocess.run(['bash', str(SCRIPTS / 'prune.sh')], env=self.env,
+                                  text=True, capture_output=True, timeout=10)
+
+        self.assertNotEqual(run().returncode, 0)
+        self.assertTrue(old.exists() and all(path.exists() for path in expected))
+        policy.write_text(f'{maker}=20\n')
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual({path: path.exists() for path in expected}, expected)
+
     def test_plan_deduplicates_relative_alias_and_does_not_delete(self):
         root, old, recent = self.archive('market-data-v10-20261010T165946Z')
         (self.root / 'market-data').symlink_to(root.name)

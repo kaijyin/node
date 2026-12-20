@@ -41,6 +41,15 @@ there. Historical observations are preserved without fabricating new fields.
 These summaries remain separate from the fixed-duration peer-exploration runs.
 New observations also include `mempool`: stable-window eligibility, the latest
 complete nonempty raw full-market bundle's receipt time/path, age and status.
+
+When there is one distinct root IP, no reserved peer, and `try_new_peers` is
+false, `peer_policy.mode` is `monitor_only`. Health checks can still report
+`rejected`, but the recorded action is always `keep_peer`. An incomplete or
+stale sample window produces a log entry. The guard skips peer selection,
+rejection enforcement and redeployment, including on a manual switch request.
+
+The following rotation and recovery rules apply outside this mode.
+
 After a continuous current-session minute with every block's ingress at most
 one second, a missing receipt or one older than 30 seconds rejects the peer,
 including a root peer. `HL_PEER_GUARD_MEMPOOL_STALE_SECONDS` changes that timeout.
