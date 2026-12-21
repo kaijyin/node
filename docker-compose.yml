@@ -33,23 +33,23 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - type: bind
-        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        source: ${HL_DATA_DIR:-./data}
         target: /home/hluser/hl/data
         bind:
           create_host_path: false
       - type: bind
-        source: ${HL_STATE_DIR:-/home/ec2-user/hl/node/hyperliquid_data}
+        source: ${HL_STATE_DIR:-./hyperliquid_data}
         target: /home/hluser/hl/hyperliquid_data
         bind:
           create_host_path: false
       - type: bind
-        source: ${HL_GOSSIP_CONFIG:-/home/ec2-user/hl/override_gossip_config.json}
+        source: ${HL_GOSSIP_CONFIG:-../override_gossip_config.json}
         target: /home/hluser/override_gossip_config.json
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: /home/ec2-user/hl/node/node_entrypoint.sh
+        source: ./node_entrypoint.sh
         target: /home/hluser/node_entrypoint.sh
         read_only: true
         bind:
@@ -104,7 +104,7 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        source: ${HL_DATA_DIR:-./data}
         target: /home/hluser/hl/data
         bind:
           create_host_path: false
@@ -150,13 +150,13 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}/node_fast_block_times
+        source: ${HL_DATA_DIR:-./data}/node_fast_block_times
         target: /fast-block-times
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}/node_abci_peer_sessions
+        source: ${HL_DATA_DIR:-./data}/node_abci_peer_sessions
         target: /peer-sessions
         bind:
           create_host_path: true
@@ -196,7 +196,7 @@ services:
       - BTC,ETH,ZEC,HYPE,SOL,XRP,NEAR,ARB,LIT,PUMP,PONS,UNI,ENA,VVV,AAVE,XMR,SUI,TAO,kPEPE,DOGE,BNB,LINK,FARTCOIN,JUP,TRUMP,FIL,xyz:SKHX,XPL,STRK,WLD,CHIP,AERO,TIA,ONDO,CFX,ZK,INJ,xyz:NVDA,xyz:ANT
     volumes:
       - type: bind
-        source: ${HL_DATA_DIR:-/home/ec2-user/hl/node/data}
+        source: ${HL_DATA_DIR:-./data}
         target: /home/hluser/hl/data
         bind:
           create_host_path: false

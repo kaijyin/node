@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly WORKSPACE_DIR="/home/ec2-user/hl"
+WORKSPACE_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+readonly WORKSPACE_DIR
 readonly GOSSIP_CONFIG_PATH="${WORKSPACE_DIR}/override_gossip_config.json"
 readonly COMPOSE_FILE="${WORKSPACE_DIR}/node/docker-compose.yml"
 readonly NO_SWAP_SETUP="${WORKSPACE_DIR}/node/install_no_swap.sh"
@@ -10,7 +11,7 @@ readonly NODE_DATA_DIR="${HL_DATA_DIR:-${WORKSPACE_DIR}/node/data}"
 readonly NODE_READY_CHECK="${WORKSPACE_DIR}/node/wait_node_ready.py"
 readonly PEER_GUARD_PATH="${WORKSPACE_DIR}/node/peer_latency/peer_guard.py"
 readonly PEER_GUARD_SYSTEMD_DIR="${WORKSPACE_DIR}/node/peer_latency/systemd"
-readonly USER_SYSTEMD_DIR="/home/ec2-user/.config/systemd/user"
+readonly USER_SYSTEMD_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 readonly DEPLOY_LOCK_FILE="/tmp/hyperliquid-node-deploy.lock"
 readonly READY_TIMEOUT_SECONDS="${HL_DEPLOY_READY_TIMEOUT_SECONDS:-600}"
 readonly ORDERBOOK_STABLE_SECONDS=60
@@ -33,7 +34,9 @@ log() {
 # checkpoint), so fresh mode removes this exact, reconstructible state set only.
 # Stream outputs under node/data are deliberately retained.
 prepare_fresh_bootstrap_state() {
-    if [ "$NODE_STATE_DIR" != "/home/ec2-user/hl/node/hyperliquid_data" ]; then
+    if { [ "$NODE_STATE_DIR" != "/home/ec2-user/hl/node/hyperliquid_data" ] &&
+         [ "$NODE_STATE_DIR" != "/root/hl/node/hyperliquid_data" ]; } ||
+       [ "$(realpath -m -- "$NODE_STATE_DIR")" != "$NODE_STATE_DIR" ]; then
         printf 'Refusing to clear unexpected node state path: %s\n' \
             "$NODE_STATE_DIR" >&2
         return 1
@@ -180,6 +183,15 @@ if ! docker info >/dev/null 2>&1; then
     fi
 fi
 
+# Explicit Compose targets bypass profiles. Keep a host-managed pruner exclusive.
+auxiliary_services=(orderbook peer-guard)
+if systemctl is-active --quiet hyperliquid-live-prune.timer ||
+   systemctl is-enabled --quiet hyperliquid-live-prune.timer 2>/dev/null; then
+    log "Keeping the system pruner as the only retention job"
+else
+    auxiliary_services+=(pruner)
+fi
+
 # Apply before creating containers or preserving the existing running node.
 # This installs the no-swap parent slice and updates legacy scopes in place.
 bash "$NO_SWAP_SETUP"
@@ -262,7 +274,7 @@ if [ "$preserve_running_node" = "1" ]; then
         log "Ensuring auxiliary services are running without restarting node"
         auxiliary_up+=(--no-build)
     fi
-    auxiliary_up+=(orderbook pruner peer-guard)
+    auxiliary_up+=("${auxiliary_services[@]}")
     "${auxiliary_up[@]}"
 elif [ "$RECREATE_CONTAINERS" = "0" ]; then
     if [ "$effective_fresh_state" = "1" ]; then
@@ -295,15 +307,15 @@ elif [ "$RECREATE_CONTAINERS" = "0" ]; then
         "${docker_command[@]}" compose -f "$COMPOSE_FILE" restart node
     fi
     if [ "$force_live_reconnect" = "1" ]; then
-        log "Keeping orderbook, pruner, and peer guard running across the peer handoff"
+        log "Keeping auxiliary services running across the peer handoff"
     else
         # orderbook shares node's network namespace.  Recreate these lightweight
         # service containers so Docker resolves the current node container ID;
         # restarting an older container can leave NetworkMode pointing at a node
         # container that no longer exists.
-        log "Recreating orderbook, pruner, and peer guard without rebuilding images"
+        log "Recreating ${auxiliary_services[*]} without rebuilding images"
         "${docker_command[@]}" compose -f "$COMPOSE_FILE" up \
-            -d --force-recreate --no-build orderbook pruner peer-guard
+            -d --force-recreate --no-build "${auxiliary_services[@]}"
     fi
 else
     compose_up=(
@@ -312,12 +324,12 @@ else
         --force-recreate
     )
     if [ "$BUILD_IMAGES" = "1" ]; then
-        log "Building and deploying node, orderbook, pruner, and peer guard"
+        log "Building and deploying node and ${auxiliary_services[*]}"
         compose_up+=(--build)
     else
-        log "Redeploying node, orderbook, pruner, and peer guard without rebuilding images"
+        log "Redeploying node and ${auxiliary_services[*]} without rebuilding images"
     fi
-    compose_up+=(node orderbook pruner peer-guard)
+    compose_up+=(node "${auxiliary_services[@]}")
     "${compose_up[@]}"
 fi
 
@@ -365,7 +377,9 @@ while true; do
     sleep 2
 done
 
-if [ "$PEER_GUARD_ENABLED" = "1" ]; then
+if [ "$PEER_GUARD_ENABLED" = "1" ] && systemctl is-active --quiet hyperliquid-peer-guard.timer; then
+    log "Keeping the existing system peer guard timer without adding a user timer"
+elif [ "$PEER_GUARD_ENABLED" = "1" ]; then
     log "Installing the 15-minute peer latency guard"
     install -d -m 0755 "$USER_SYSTEMD_DIR"
     install -m 0644 \
