@@ -22,10 +22,10 @@ from archive_codec import ArchiveFile
 
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
-DATA = re.compile(r"^(l4_full|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|alo_request_latency|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DATA = re.compile(r"^(l4_full|hyper_bbo|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|alo_request_latency|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
-NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd', 'alo_request_latency.hmd']
+NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd', 'alo_request_latency.hmd', 'hyper_bbo.hmd']
 FILE_MAGIC = 0x31454c4946444d48
 INDEX_MAGIC = 0x31584449444d48
 FOOTER_MAGIC = 0x32444e4558444d48
@@ -164,6 +164,12 @@ class Session:
         self.id = int(directory.name)
         if self.meta.get('layout') != 'time-bucket-v3' or self.meta.get('session_id') != self.id or self.commit.get('session_id') != self.id:
             raise ValueError('unsupported session: ' + directory.name)
+        mode = self.meta.get('capture_mode', 'full')
+        if mode not in ('full', 'lite', 'bbo'):
+            raise ValueError('invalid capture mode')
+        self.compact = mode != 'full'
+        if self.compact and self.meta.get('positions_enabled') is not False:
+            raise ValueError('compact archive cannot contain positions')
         self.coins = self.meta['coins']
         self.last = self.commit['last_segment']
         self.old = read_json(directory / 'retention.json') if (directory / 'retention.json').exists() else None
@@ -269,12 +275,16 @@ class Session:
         if len(data) < 57:
             raise ValueError('truncated event header')
         version, sid, seq, connection, source, received, published, length = struct.unpack_from('<IQQQqqqI', data)
-        if version not in range(2, 15) or sid != self.id or seq != sequence or received < 0 or published < received:
+        if version not in range(2, 16 if self.compact else 15) or sid != self.id or seq != sequence or received < 0 or published < received:
             raise ValueError('invalid event identity')
         if length > len(data) - 57 or data[56:56 + length].decode() != self.coins[loc['coin']]:
             raise ValueError('event coin mismatch')
         if kind == 9 and data[56 + length] not in (5, 6):
             raise ValueError('invalid binary mempool event category')
+        if kind == 12 and (not self.compact or version != 15 or data[56 + length] != 10):
+            raise ValueError('invalid Hyperliquid BBO event')
+        if self.compact and kind == 4 and loc['periodic'] and (version != 15 or data[56 + length] != 11):
+            raise ValueError('invalid compact checkpoint')
         if kind == 11 and (version < 14 or data[56 + length] != 9):
             raise ValueError('invalid ALO latency event category')
         if kind == 11 and checkpoint_context:
@@ -317,6 +327,9 @@ class Session:
         latest = read_json(self.directory / 'latest_snapshot.json')
         if latest.get('session_id') != self.id:
             raise ValueError('invalid latest checkpoint')
+        # Compact checkpoints capture the latest BBO plus the optional
+        # trigger/TWAP baselines. Full sessions still require matching fills.
+        required_kinds = (4,) if self.compact else (4, 6)
         candidates = {}
         # Only enumerate buckets at/before the boundary, never all seven days
         # of tiny payload files. A previous retained anchor remains eligible.
@@ -338,10 +351,10 @@ class Session:
                         candidates.setdefault((loc['sequence'], gen), {})[(coin, kind)] = loc
                 # One complete generation per coin can be sufficient, but a
                 # multi-coin shard must select a generation shared by all.
-                if all(any((coin, k) in vals for vals in candidates.values()) for k in (4, 6)):
+                if all(any((coin, k) in vals for vals in candidates.values()) for k in required_kinds):
                     break
         selected = None
-        required = {(i, k) for i in range(len(self.coins)) for k in (4, 6)}
+        required = {(i, k) for i in range(len(self.coins)) for k in required_kinds}
         for (sequence, generation), locations in sorted(candidates.items(), reverse=True):
             if required <= locations.keys():
                 selected = sequence, generation, locations
@@ -423,7 +436,7 @@ class Session:
             raise ValueError('checkpoint context is incomplete')
         checkpoint = {'session_id': self.id, 'cutoff_sequence': sequence,
                       'locations': [locations[i, 4] for i in range(len(self.coins))],
-                      'positions': [locations[i, 6] for i in range(len(self.coins))],
+                      'positions': [] if self.compact else [locations[i, 6] for i in range(len(self.coins))],
                       'context': sorted(context.values(), key=lambda x:x['sequence'])}
         protected = []
         for seed in (checkpoint, latest):

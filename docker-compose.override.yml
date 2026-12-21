@@ -1,0 +1,4 @@
+# The system timer hyperliquid-live-prune.timer owns retention on this host.
+services:
+  pruner:
+    profiles: ["manual-pruner"]

@@ -40,17 +40,18 @@ class CoinRetentionTests(unittest.TestCase):
         os.utime(path, (NOW-age*DAY, NOW-age*DAY))
         return path
 
-    def session(self, sid, coins, age, version=11, kind=1):
+    def session(self, sid, coins, age, version=11, kind=1, mode=None):
         directory = self.root/'.sessions'/str(sid)
         (directory/'index').mkdir(parents=True)
         (directory/'session.json').write_text(json.dumps(dict(
-            layout='time-bucket-v3', session_id=sid, coins=coins, saveInterval_s=300)))
+            layout='time-bucket-v3', session_id=sid, coins=coins, saveInterval_s=300,
+            **(dict(capture_mode=mode, positions_enabled=False) if mode else {}))))
         (directory/'commit.json').write_text(json.dumps(dict(session_id=sid, last_segment=1, sequence=1)))
         t = NOW-age*DAY
         coin = coins[0].encode()
         event = struct.pack('<IQQQqqqI', version, sid, 1, 1, t*pruner.SECOND,
-                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + bytes([{10: 8, 11: 9}.get(kind, 1)])
-        stem = {10: 'binance_trades', 11: 'alo_request_latency'}.get(kind, 'binance_bbo')
+                            t*pruner.SECOND, t*pruner.SECOND, len(coin)) + coin + bytes([{10: 8, 11: 9, 12: 10}.get(kind, 1)])
+        stem = {10: 'binance_trades', 11: 'alo_request_latency', 12: 'hyper_bbo'}.get(kind, 'binance_bbo')
         path = self.payload(f'{coins[0]}/{self.stamp(age)}/{stem}.{sid}.1.hmd', age)
         path.write_bytes(struct.pack('<QII', pruner.FILE_MAGIC, 1, kind) +
                          struct.pack('<IIQQ', len(event), pruner.crc(event), 1, sid) + event)
@@ -67,6 +68,16 @@ class CoinRetentionTests(unittest.TestCase):
                          f'fills.{sid}.1.hmd', f'mempool_txn.{sid}.1.hmd', f'mempool_txn.{sid}.jsonl.zst'):
                 files.append(self.payload(f'{c}/{self.stamp(age)}/{stem}', age))
         return files
+
+    def test_compact_hyper_bbo_expires_without_requiring_fills(self):
+        keep = self.session(21, ['SOL'], 3, version=15, kind=12, mode='lite')
+        expired = self.session(22, ['SOL'], 10, version=15, kind=12, mode='bbo')
+        summary, plans = pruner.run(self.root, 7, NOW*pruner.SECOND, True, POLICY)
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertFalse(summary['failures'])
+        self.assertEqual(set(plans), {22})
+        self.assertTrue(all(p.exists() for p in keep))
+        self.assertTrue(all(not p.exists() for p in expired))
 
     def test_v13_original_binance_trades_follow_coin_retention(self):
         keep = self.session(21, ['BTC'], 10, version=13, kind=10)
