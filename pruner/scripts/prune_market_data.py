@@ -23,6 +23,7 @@ from archive_codec import ArchiveFile
 SECOND = 1_000_000_000
 BUCKET = re.compile(r"^[0-9]{8}T[0-9]{6}Z$")
 DATA = re.compile(r"^(l4_full|hyper_bbo|binance_bbo|binance_trades|fills|trades|feed|volume|mark_px|alo_request_latency|mempool_txn)\.([0-9]+)\.(checkpoint-)?([0-9]+)\.(hmd|snapshot)(\.pending)?$")
+DERIVED = re.compile(r"^derived\.(?:trigger|liquidation|twap|bbo)\.([1-9][0-9]*)\.jsonl\.zst$")
 MEMPOOL = re.compile(r"^mempool_txn\.([0-9]+)\.jsonl\.zst$")
 ARCHIVE_ROOT = re.compile(r"^market-data-v[0-9]+-[0-9]{8}T[0-9]{6}Z$")
 NAMES = ['l4_full.hmd', 'binance_bbo.hmd', 'fills.hmd', 'feed.hmd', 'l4_full.snapshot', 'volume.hmd', 'fills.snapshot', 'mempool_txn.jsonl.zst', 'mark_px.hmd', 'mempool_txn.hmd', 'binance_trades.hmd', 'alo_request_latency.hmd', 'hyper_bbo.hmd']
@@ -626,10 +627,10 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address
             summary['sessions_skipped'].append({'session': directory.name, 'reason': str(exc)})
     if manifest_path.read_text() != manifest_text:
         raise ValueError('collector manifest changed during planning; retry next run')
-    # Mempool files span multiple immutable index segments. Keep every bucket
-    # that can contain even one retained event, including the boundary bucket.
-    mempool_boundaries = {sid: sessions[sid].event(sessions[sid].location(plan['first_sequence']))[0]
-                         for sid, plan in plans.items() if not plan.get('expired')}
+    # Mempool and derived JSONL files can span multiple index segments.
+    # Keep the entire UTC bucket containing the first retained publication.
+    publish_boundaries = {sid: sessions[sid].event(sessions[sid].location(plan['first_sequence']))[0]
+                          for sid, plan in plans.items() if not plan.get('expired')}
     if apply:
         for sid, plan in plans.items():
             atomic_json(sessions[sid].directory / 'retention.json', plan)
@@ -674,14 +675,14 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address
                     (coin not in retired_directories and bucket_time(bucket.name) + 300 > scan_cutoffs.get(coin, cutoff) // SECOND)):
                 continue
             for entry in os.scandir(bucket):
-                mempool = MEMPOOL.fullmatch(entry.name)
-                if mempool:
-                    sid = int(mempool[1])
+                bucket_file = MEMPOOL.fullmatch(entry.name) or DERIVED.fullmatch(entry.name)
+                if bucket_file:
+                    sid = int(bucket_file[1])
                     plan = plans.get(sid)
-                    if not plan:
+                    if not plan or (bucket_file.re is DERIVED and coin not in map(coin_dir, sessions[sid].coins)):
                         continue
                     end = (bucket_time(bucket.name) + sessions[sid].meta['saveInterval_s']) * SECOND
-                    if sid in retired_sessions or (end <= session_cutoffs[sid] and (plan.get('expired') or end <= mempool_boundaries[sid])):
+                    if sid in retired_sessions or (end <= session_cutoffs[sid] and (plan.get('expired') or end <= publish_boundaries[sid])):
                         remove(Path(entry.path))
                     continue
                 match = DATA.fullmatch(entry.name)

@@ -79,6 +79,34 @@ class CoinRetentionTests(unittest.TestCase):
         self.assertTrue(all(p.exists() for p in keep))
         self.assertTrue(all(not p.exists() for p in expired))
 
+    def test_derived_events_follow_btc_retention_only_for_known_coin_and_session(self):
+        policy = {'BTC': 30}
+        keep = self.session(20, ['BTC'], 29) + self.session(22, ['SOL'], 2)
+        expire = self.session(21, ['BTC'], 31)
+        for lane in ('trigger', 'liquidation', 'twap', 'bbo'):
+            keep.append(self.payload(f'BTC/{self.stamp(29)}/derived.{lane}.20.jsonl.zst', 29))
+            expire.append(self.payload(f'BTC/{self.stamp(31)}/derived.{lane}.21.jsonl.zst', 31))
+        old = f'BTC/{self.stamp(31)}'
+        for name in ('derived.trigger.99.jsonl.zst', 'derived.other.21.jsonl.zst',
+                     'derived.bbo.21.jsonl.zst.pending', 'derived.twap.21.1.jsonl.zst'):
+            keep.append(self.payload(f'{old}/{name}', 31))
+        keep.append(self.payload(f'SOL/{self.stamp(31)}/derived.bbo.21.jsonl.zst', 31))
+        outside = self.payload('unrelated', 31)
+        link = self.root / 'BTC' / self.stamp(32) / 'derived.trigger.21.jsonl.zst'
+        link.parent.mkdir()
+        link.symlink_to(outside)
+        before = {p: p.read_bytes() for p in keep + expire}
+        dry, plans = pruner.run(self.root, 7, NOW*pruner.SECOND, False, policy)
+        self.assertEqual(set(plans), {21})
+        self.assertEqual(dry['files'], len(expire))
+        self.assertEqual(before, {p: p.read_bytes() for p in keep + expire})
+        summary, _ = pruner.run(self.root, 7, NOW*pruner.SECOND, True, policy)
+        self.assertFalse(summary['sessions_skipped'])
+        self.assertEqual(summary['files'], len(expire))
+        self.assertTrue(all(not p.exists() for p in expire))
+        self.assertTrue(all(p.read_bytes() == before[p] for p in keep))
+        self.assertTrue(link.is_symlink() and outside.exists())
+
     def test_v13_original_binance_trades_follow_coin_retention(self):
         keep = self.session(21, ['BTC'], 10, version=13, kind=10)
         expire = self.session(22, ['BTC'], 15, version=13, kind=10)

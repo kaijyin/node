@@ -280,9 +280,19 @@ class ArchiveSchemaTests(unittest.TestCase):
             (directory / 'latest_snapshot.json').write_text(json.dumps(dict(
                 session_id=42, cutoff_sequence=5, locations=[latest_book],
                 positions=[latest_positions], context=[latest_context])))
+            # The first retained segment starts at 400s, inside [300s,600s).
+            # Keep both frames even though the whole bucket predates the 700s cutoff.
+            from test_mempool_archive import compress
+            expired = session.path(old_context).with_name('derived.bbo.42.jsonl.zst')
+            keep = session.path(boundary_context).with_name(expired.name)
+            expired.write_bytes(compress({'publish_ns': 100 * pruner.SECOND}))
+            frames = b''.join(compress({'publish_ns': t * pruner.SECOND}) for t in (350, 400))
+            keep.write_bytes(frames)
             summary, _ = pruner.run(root, days, (elapsed_days * 86400 + 700) * pruner.SECOND, True, coin_days)
             self.assertEqual(summary['sessions_skipped'], [])
             self.assertEqual(summary['sessions_pruned'], 1)
+            self.assertFalse(expired.exists())
+            self.assertEqual(keep.read_bytes(), frames)
             retained = json.loads((directory / 'retention.json').read_text())
             if measured_probes is None:
                 expected = [boundary_context]
