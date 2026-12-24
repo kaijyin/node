@@ -184,10 +184,16 @@ session 的 `first_height - 1`，可归属于当前 peer。初始状态下载使
 
 正常部署执行 `deploy_node.sh` 时会先执行一次 peer 延迟巡检，随后每 15 分钟执行同一检查。
 
+**仅记录模式。** 在工作区根目录的 `override_peer_guard_config.json` 设置
+`"record_only": true` 后，单上游和多上游均只采集分布与 Mempool 状态。
+有完整窗口时写入 `decision=observed`、`action=keep_peer` 并计入
+`observed_only_count`。跳过延迟和 Mempool 准入判定、断连、选点、禁连和重新部署。
+正在运行的巡检循环需重新启动以读取配置。定时器和会话记录器继续运行。
+
 **固定单上游时只监控。** 当 `override_gossip_config.json` 中的 `root_node_ips`
 去重后只有一个 IP，`reserved_peer_ips` 为空且 `try_new_peers` 为 `false` 时，
 巡检记录延迟和 mempool 状态，`peer_policy.mode` 为 `monitor_only`。
-即使检查结果为 `rejected`，实际动作仍为 `keep_peer`。没有新鲜的完整窗口时记录日志，
+未启用 `record_only` 时，即使检查结果为 `rejected`，实际动作仍为 `keep_peer`。没有新鲜的完整窗口时记录日志，
 等下次巡检。此模式下不执行断连、禁连或自动重部署，手动 `--switch` 也会跳过。
 上游自行断开后，节点仍可按原有机制重连。
 
@@ -210,7 +216,14 @@ fresh deploy，完成后先预热 5 分钟，再评估最近 1 分钟窗口。�
 [`自动巡检 summary 说明`](peer_latency/analysis/summaries/automatic_peer_guard/README.md)。重连只
 关闭当前 outbound TCP/4001，不会重启 node 或 orderbook 容器。
 
-`peer_guard` 还检查原始全市场 mempool：在当前 session 得到最近完整连续的稳态
+`peer_guard` 从 gossip 配置同目录的 `override_peer_guard_config.json` 读取
+`require_mempool`。该文件或字段缺失时默认启用。设置为 JSON 布尔值 `false` 时，
+巡检仍记录 mempool 健康情况，缺失或过期不触发换线或拉黑。策略的输入保护独立生效。
+`HL_PEER_GUARD_ENFORCE_ROOT_LATENCY=1` 让多根节点也遵循延迟阈值，
+`HL_PEER_GUARD_SWITCH_ONLY=1` 将超限动作限制为换线，禁止巡检触发全新部署。
+测量时长取自 `HL_PEER_GUARD_MEASUREMENT_SECONDS`，单位为秒。
+
+默认启用的 mempool 检查使用原始全市场数据。在当前 session 得到最近完整连续的稳态
 窗口（默认 1 分钟、至少 30 个连续高度，所有 block 的 ingress 不超过 1 秒）后，
 读取 `data/mempool_txs/hourly/YYYYMMDD/hour` 的有限尾部。必须存在本 session 的
 完整、非空 bundle，且记录内接收时间距现在不超过 30 秒；文件 mtime、空 action、

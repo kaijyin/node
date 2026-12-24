@@ -7,14 +7,14 @@ apply when alternatives are configured.
 
 The ``record`` command continuously associates peer greetings with the first
 subsequent fast block. Only a fresh node deployment receives five minutes of
-free catch-up. Every normal check reads the latest complete, unfiltered minute
+free catch-up. Every normal check reads the latest complete, unfiltered window
 directly from node_fast_block_times. Each observation also records all blocks
 since the previous check, normally fifteen minutes, including apply latency.
-Configured root peers are retained for latency decisions. Once blocks are
-stable, missing/stale raw mempool receipts rotate any peer, including roots.
-A node whose local
-consensus state is at least twelve minutes behind is freshly deployed regardless
-of the peer, including when block output has stopped.
+Root peers participate in latency selection when enforcement is enabled. Once blocks are
+stable, missing/stale raw mempool receipts rotate any peer, including roots,
+unless override_peer_guard_config.json makes mempool optional.
+When fresh deployment is enabled, consensus lag of at least twelve minutes
+triggers recovery even if block output has stopped.
 """
 
 from __future__ import annotations
@@ -195,6 +195,23 @@ def load_root_peer_ips(path: Path) -> frozenset[str]:
     return load_peer_policy(path)[0]
 
 
+def load_guard_policy(path: Path) -> Tuple[bool, bool]:
+    """Return require_mempool and record_only, preserving defaults on older hosts."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return True, False
+    except (OSError, ValueError) as exc:
+        raise GuardError(f"cannot read guard configuration {path}: {exc}") from exc
+    required = settings.get("require_mempool", True) if isinstance(settings, dict) else None
+    if not isinstance(required, bool):
+        raise GuardError(f"require_mempool must be a boolean in {path}")
+    record_only = settings.get("record_only", False)
+    if not isinstance(record_only, bool):
+        raise GuardError(f"record_only must be a boolean in {path}")
+    return required, record_only
+
+
 @dataclass(frozen=True)
 class GuardConfig:
     data_dir: Path
@@ -229,6 +246,8 @@ class GuardConfig:
     stability_timeout_seconds: float = 120.0
     persist_rejections: bool = False
     rejected_peers_path: Optional[Path] = None
+    require_mempool: bool = True
+    record_only: bool = False
 
     def __post_init__(self) -> None:
         if self.accept_mean_ms is not None and (
@@ -261,12 +280,22 @@ class GuardConfig:
             raise GuardError("stability P50 must be positive and finite")
 
     @property
+    def monitor_only(self) -> bool:
+        return self.pinned_root or self.record_only
+
+    @property
     def root_peer_mode(self) -> str:
-        if self.pinned_root:
+        if self.monitor_only:
             return "monitor_only"
         if self.enforce_root_latency or self.persist_rejections:
             return "latency_enforced"
         return "measure_and_keep"
+
+    def rejects_mempool(self, status: Optional[str]) -> bool:
+        return self.require_mempool and (
+            status in {"missing", "stale"} or
+            (self.stability_p50_ms is not None and status not in {None, "healthy"})
+        )
 
     @classmethod
     def from_environment(cls) -> "GuardConfig":
@@ -274,6 +303,9 @@ class GuardConfig:
             os.environ.get("HL_GOSSIP_CONFIG", DEFAULT_GOSSIP_CONFIG)
         )
         roots, pinned = load_peer_policy(gossip_config)
+        require_mempool, record_only = load_guard_policy(
+            gossip_config.with_name("override_peer_guard_config.json")
+        )
         return cls(
             data_dir=Path(os.environ.get("HL_DATA_DIR", NODE_DIR / "data")),
             summary_dir=Path(
@@ -288,6 +320,9 @@ class GuardConfig:
             gossip_config=gossip_config,
             root_peer_ips=roots,
             pinned_root=pinned,
+            require_mempool=require_mempool,
+            record_only=record_only,
+            switch_only=env_bool("HL_PEER_GUARD_SWITCH_ONLY", False),
             deploy_script=Path(
                 os.environ.get("HL_PEER_GUARD_DEPLOY_SCRIPT", NODE_DIR / "deploy_node.sh")
             ),
@@ -985,25 +1020,27 @@ class SummaryJournal:
                     or self.config.data_dir.parent / "hyperliquid_data" / "visor_abci_state.json"
                 ),
                 "fresh_deploy_cooldown_seconds": self.config.fresh_deploy_cooldown_seconds,
-                "consensus_lag_applies_to_root_peers": not self.config.pinned_root,
+                "consensus_lag_applies_to_root_peers": not (self.config.monitor_only or self.config.switch_only),
                 "gossip_config": str(self.config.gossip_config),
                 "root_peer_ips": sorted(self.config.root_peer_ips),
                 "root_peer_mode": self.config.root_peer_mode,
-                "pinned_root": self.config.pinned_root,
+                "pinned_root": self.config.pinned_root, "record_only": self.config.record_only,
                 "stability_p50_ms": self.config.stability_p50_ms,
                 "stability_seconds": self.config.stability_seconds,
                 "measurement_after_stability": self.config.stability_p50_ms is not None,
                 "mempool_stale_seconds": self.config.mempool_stale_seconds,
-                "mempool_failure_applies_to_root_peers": not self.config.pinned_root,
+                "require_mempool": self.config.require_mempool,
+                "mempool_failure_applies_to_root_peers": self.config.require_mempool and not self.config.monitor_only,
                 "mempool_source": str(self.config.data_dir / "mempool_txs" / "hourly"),
                 "minimum_samples": self.config.minimum_samples,
                 "maximum_sample_gap_seconds": self.config.max_sample_gap_seconds,
                 "warmup_only_after_fresh_deploy": True,
-                "retry_after_rejection": not self.config.persist_rejections,
+                "retry_after_rejection": not (self.config.persist_rejections or self.config.monitor_only),
                 "persistent_rejections": self.config.persist_rejections,
                 "rejected_peers_path": str(self.config.rejected_peers_path or self.config.summary_dir / "rejected_peers.json"),
             },
             "observation_count": len(self.observations),
+            "observed_only_count": sum(row.get("decision") == "observed" for row in self.observations),
             "accepted_count": accepted,
             "rejected_count": rejected,
             "peer_switch_count": peer_switches,
@@ -1015,7 +1052,7 @@ class SummaryJournal:
                 accept_mean_ms=self.config.accept_mean_ms, accept_mean_comparison="<",
                 initial_settle_seconds=self.config.measurement_seconds,
             )
-        if self.config.switch_only or self.config.pinned_root:
+        if self.config.switch_only or self.config.monitor_only:
             summary["policy"]["fresh_deploy_enabled"] = False
         atomic_write(
             self.json_path,
@@ -1343,7 +1380,7 @@ class PeerGuard:
                            if config.persist_rejections else None)
 
     def enforce_rejections(self) -> int:
-        if self.config.persist_rejections and not self.config.pinned_root:
+        if self.config.persist_rejections and not self.config.monitor_only:
             self.network.enforce_rejected_peers(self.rejections.peers)
         return 0
 
@@ -1368,9 +1405,7 @@ class PeerGuard:
             mean = stats.get("mean_ms")
             latency_failed |= (isinstance(mean, (float, int)) and math.isfinite(mean)
                                and mean >= self.config.accept_mean_ms)
-        mempool_status = record.get("mempool", {}).get("status")
-        mempool_failed = (mempool_status in {"missing", "stale"}
-            or (self.config.stability_p50_ms is not None and mempool_status not in {None, "healthy"}))
+        mempool_failed = self.config.rejects_mempool(record.get("mempool", {}).get("status"))
         if not latency_failed and not mempool_failed:
             return False
         reason = "latency_and_mempool_failed" if latency_failed and mempool_failed else "latency_failed" if latency_failed else "mempool_failed"
@@ -1794,6 +1829,23 @@ class PeerGuard:
         blocks: Sequence[FastBlock],
         excluded_peer_ip: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if self.config.record_only:
+            # Write the two raw distributions without evaluating any selection thresholds.
+            windows = self.distribution_windows(blocks)
+            recent = windows["recent_window"]
+            return self.journal.append({
+                "trigger": trigger, "decision": "observed", "action": "keep_peer",
+                "peer_ip": context.peer_ip, "session_event_id": context.session.event_id,
+                "connected_at": context.session.connected_at, "container_id": context.container_id,
+                "evaluated_at": utc_iso(), "mempool": self.mempool_health(context, blocks),
+                "measurement": recent["measurement"], "node_ingress_ms": recent["node_ingress_ms"],
+                "apply_time_ms": recent["apply_time_ms"], **windows,
+                "peer_policy": {
+                    "mode": "monitor_only", "record_only": True,
+                    "is_root_peer": context.peer_ip in self.config.root_peer_ips,
+                    "require_mempool": False, "action_overridden": False,
+                },
+            })
         stats = summarize(blocks, ())
         values_ms = [block.ingress_ns / NS_PER_MILLISECOND for block in blocks]
         accept_threshold = (
@@ -1840,8 +1892,7 @@ class PeerGuard:
         else:
             action = latency_action
         mempool = self.mempool_health(context, blocks)
-        mempool_failed = (mempool["status"] in {"missing", "stale"}
-            or (self.config.stability_p50_ms is not None and mempool["status"] != "healthy"))
+        mempool_failed = self.config.rejects_mempool(mempool["status"])
         if mempool_failed:
             # Root retention is only a latency exemption. A stable node with no
             # actual pending bundles must rotate too, without a fresh deploy.
@@ -1864,6 +1915,7 @@ class PeerGuard:
             **windows,
             "peer_policy": {
                 "is_root_peer": is_root_peer,
+                "require_mempool": self.config.require_mempool,
                 "mode": "measure_and_keep" if keep_root else "latency_enforced",
                 "latency_decision": latency_decision,
                 "latency_action": latency_action,
@@ -1883,14 +1935,14 @@ class PeerGuard:
                 accept_mean_ms=self.config.accept_mean_ms, accept_mean_comparison="<",
                 initial_settle_seconds=self.config.measurement_seconds,
             )
-        if self.config.pinned_root:
+        if self.config.monitor_only:
             # Keep the failed measurement visible without counting a switch.
             record["peer_policy"].update(
                 mode="monitor_only", action_overridden=record["action"] != "keep_peer"
                 or latency_action != "keep_peer",
             )
             record["action"] = "keep_peer"
-        if self.config.switch_only or self.config.pinned_root:
+        if self.config.switch_only or self.config.monitor_only:
             record["thresholds"]["fresh_deploy_enabled"] = False
         if excluded_peer_ip is not None:
             record["selection"] = {"excluded_peer_ip": excluded_peer_ip}
@@ -1900,6 +1952,8 @@ class PeerGuard:
         return record
 
     def run_fresh_deploy(self, deadline: float, reason: Optional[str] = None) -> None:
+        if self.config.monitor_only:
+            raise GuardError("automatic redeployment disabled in monitor-only mode")
         script = self.config.deploy_script
         if not script.is_file() or not os.access(script, os.X_OK):
             raise GuardError(f"fresh deployment script is not executable: {script}")
@@ -1945,8 +1999,8 @@ class PeerGuard:
 
     def switch_peer(self, expected_ip: Optional[str] = None) -> Tuple[int, Optional[str]]:
         """Force one disconnect while the caller holds the peer-guard lock."""
-        if self.config.pinned_root:
-            log("single upstream: monitor only; disconnect skipped")
+        if self.config.monitor_only:
+            log("monitor only; disconnect skipped")
             return 0, None
         descriptor = os.open(DEPLOY_LOCK_PATH, os.O_WRONLY | os.O_CREAT, 0o644)
         try:
@@ -2088,7 +2142,8 @@ class PeerGuard:
                 trigger = "fresh_redeploy"
                 continue
 
-            if force_switch or record.get("mempool", {}).get("status") in {"missing", "stale"}:
+            if force_switch or (self.config.require_mempool and
+                                record.get("mempool", {}).get("status") in {"missing", "stale"}):
                 minimum_connected_ns, _ = self.switch_peer(expected_ip=context.peer_ip)
             else:
                 disconnected_at = time.time_ns()
@@ -2106,26 +2161,26 @@ class PeerGuard:
 
         raise GuardError("no acceptable peer was found before the peer-check timeout")
 
-    def monitor_pinned_peer(self, initial: bool = False) -> int:
+    def monitor_peer(self, initial: bool = False) -> int:
         """Take one passive snapshot, outside all selection and recovery loops."""
         context = self.current_context()
         if context is None:
-            log("single upstream: monitor only; no recorded live session")
+            log("monitor only; no recorded live session")
             return 0
         blocks = self.blocks_since(context, context.session.first_begin_ns)
         window = exact_trailing_window(blocks, self.config.measurement_seconds)
         if window is None or not self.fresh(window[-1]):
-            log(f"single upstream: monitor only; no fresh full window ({len(blocks)} samples)")
+            log(f"monitor only; no fresh full window ({len(blocks)} samples)")
             return 0
         cutoff = window[-1].begin_ns - round(self.config.measurement_seconds * NS_PER_SECOND)
         samples = [b for b in window if b.begin_ns >= cutoff]
         if len(samples) < self.config.minimum_samples or not self.context_is_current(context):
-            log("single upstream: monitor only; insufficient samples or session changed")
+            log("monitor only; insufficient samples or session changed")
             return 0
         # Gaps are diagnostic. Never enter the retry/rotation loop to clear them.
         record = self.observation("deployment_initial" if initial else "hourly", context, samples)
         stats = record["node_ingress_ms"]
-        log(f"single upstream: monitor only; recorded {context.peer_ip}: "
+        log(f"monitor only; recorded {context.peer_ip}: "
             f"p50={stats['p50_ms']:.3f}ms, mean={stats['mean_ms']:.3f}ms, "
             f"max_gap={max_gap_seconds(window):.3f}s, "
             f"mempool={record['mempool']['status']}, decision={record['decision']}, "
@@ -2136,10 +2191,10 @@ class PeerGuard:
         self, initial: bool = False, force_switch: bool = False,
         require_different_ip: bool = False,
     ) -> int:
-        if self.config.pinned_root:
+        if self.config.monitor_only:
             if force_switch:
-                log("single upstream: --switch ignored in monitor-only mode")
-            return self.monitor_pinned_peer(initial)
+                log("--switch ignored in monitor-only mode")
+            return self.monitor_peer(initial)
         overall_deadline = time.monotonic() + self.config.check_timeout_seconds
         if self.config.persist_rejections:
             for record in self.journal.observations:
@@ -2189,7 +2244,7 @@ class PeerGuard:
             "gossip_config": str(self.config.gossip_config),
             "root_peer_ips": sorted(self.config.root_peer_ips),
             "root_peer_mode": self.config.root_peer_mode,
-            "pinned_root": self.config.pinned_root,
+            "pinned_root": self.config.pinned_root, "record_only": self.config.record_only,
             "persistent_rejections": self.config.persist_rejections,
             "rejected_peer_count": len(self.rejections.peers) if self.config.persist_rejections else 0,
             "rejected_peers_path": str(self.config.rejected_peers_path or self.config.summary_dir / "rejected_peers.json"),
@@ -2197,7 +2252,9 @@ class PeerGuard:
             "stability_p50_ms": self.config.stability_p50_ms,
             "stability_seconds": self.config.stability_seconds,
             "mempool_stale_seconds": self.config.mempool_stale_seconds,
-            "mempool_failure_applies_to_root_peers": not self.config.pinned_root,
+            "require_mempool": self.config.require_mempool,
+            "mempool_failure_applies_to_root_peers": self.config.require_mempool and not self.config.monitor_only,
+            "switch_only": self.config.switch_only,
             "warmup_seconds": self.config.warmup_seconds,
             "measurement_seconds": self.config.measurement_seconds,
             "measurement_source": str(self.fast_block_dir),
@@ -2352,7 +2409,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         config = GuardConfig.from_environment()
         if args.p50_below is not None:
             config = replace(config, accept_p50_ms=args.p50_below, accept_p50_strict=True)
-        config = replace(config, accept_mean_ms=args.mean_below, switch_only=args.switch_only)
+        config = replace(config, accept_mean_ms=args.mean_below,
+                         switch_only=config.switch_only or args.switch_only)
         config.lock_path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
         try:

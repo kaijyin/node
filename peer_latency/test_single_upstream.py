@@ -83,6 +83,46 @@ class SingleUpstreamTest(unittest.TestCase):
         guard.network.close_peer.assert_not_called()
         guard.run_fresh_deploy.assert_not_called()
 
+    def test_record_only_is_explicit_and_strict(self):
+        gossip = self.cfg.gossip_config
+        gossip.write_text(json.dumps({"root_node_ips": [{"Ip": self.peer}]}))
+        policy = gossip.with_name("override_peer_guard_config.json")
+        with patch.dict(os.environ, {"HL_GOSSIP_CONFIG": str(gossip)}, clear=True):
+            policy.write_text('{"record_only":true}')
+            self.assertTrue(pg.GuardConfig.from_environment().record_only)
+            policy.write_text('{"record_only":"true"}')
+            with self.assertRaisesRegex(pg.GuardError, "record_only"):
+                pg.GuardConfig.from_environment()
+
+    def test_record_only_does_not_classify_or_rotate_on_high_latency(self):
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned):
+                cfg = replace(self.cfg, record_only=True, pinned_root=pinned)
+                guard = self.make_guard(cfg)
+                blocks = [fixtures.block(i, 31000, i + 1) for i in range(301)]
+                guard.blocks_since = Mock(return_value=blocks)
+                guard.mempool_health = Mock(return_value={"status": "missing"})
+                with patch("peer_guard.time.time_ns", return_value=blocks[-1].begin_ns), patch.object(
+                    pg.GuardConfig, "rejects_mempool", side_effect=AssertionError("no screening")
+                ):
+                    self.assertEqual(guard.hourly(force_switch=True), 0)
+                guard.enforce_rejections()
+                self.assertEqual(guard.switch_peer(), (0, None))
+                guard.network.close_peer.assert_not_called()
+                guard.network.enforce_rejected_peers.assert_not_called()
+                guard.run_fresh_deploy.assert_not_called()
+                record = guard.journal.latest_observation()
+                self.assertEqual(record["decision"], "observed")
+                self.assertEqual(record["action"], "keep_peer")
+                self.assertEqual(record["peer_policy"]["mode"], "monitor_only")
+                self.assertEqual(record["node_ingress_ms"]["p50_ms"], 31000)
+                self.assertNotIn("thresholds", record)
+                self.assertNotIn("latency_decision", record["peer_policy"])
+                summary = json.loads(guard.journal.json_path.read_text())
+                self.assertEqual(summary["rejected_count"], 0)
+                self.assertEqual(summary["accepted_count"], 0)
+                self.assertEqual(summary["observed_only_count"], summary["observation_count"])
+
     def test_multiple_roots_still_select_peers(self):
         cfg = replace(self.cfg, root_peer_ips=frozenset([self.peer, "192.0.2.2"]),
                       pinned_root=False, persist_rejections=False)

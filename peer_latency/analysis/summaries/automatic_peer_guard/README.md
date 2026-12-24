@@ -42,15 +42,26 @@ These summaries remain separate from the fixed-duration peer-exploration runs.
 New observations also include `mempool`: stable-window eligibility, the latest
 complete nonempty raw full-market bundle's receipt time/path, age and status.
 
+Setting `record_only` to true in `override_peer_guard_config.json` skips
+admission tests for any number of roots. An available window records
+`decision=observed`, `action=keep_peer` and `peer_policy.mode=monitor_only`.
+These samples increment `observed_only_count` and keep both prior decision
+counts unchanged. The guard still records raw latency and mempool statistics.
+
 When there is one distinct root IP, no reserved peer, and `try_new_peers` is
-false, `peer_policy.mode` is `monitor_only`. Health checks can still report
+false, `peer_policy.mode` is `monitor_only`. Without `record_only`, health checks can still report
 `rejected`, but the recorded action is always `keep_peer`. An incomplete or
 stale sample window produces a log entry. The guard skips peer selection,
 rejection enforcement and redeployment, including on a manual switch request.
 
 The following rotation and recovery rules apply outside this mode.
 
-After a continuous current-session minute with every block's ingress at most
+The guard reads `require_mempool` from `override_peer_guard_config.json` next to
+the gossip configuration. It defaults to `true`. With `false`, the guard records
+receipt health, but a missing or stale receipt cannot cause a rotation or a
+permanent rejection. This option only affects peer selection.
+
+With the default policy, after a continuous measurement window with every block's ingress at most
 one second, a missing receipt or one older than 30 seconds rejects the peer,
 including a root peer. `HL_PEER_GUARD_MEMPOOL_STALE_SECONDS` changes that timeout.
 Only completed raw JSONL records count; file mtime and partial/empty records do
@@ -61,21 +72,17 @@ This uses the existing 15-minute timer, not a continuous mempool watchdog.
 The command and audit trigger retain the legacy name `hourly`; systemd controls
 the actual check interval.
 
-Every peer is measured and written to `summary.json`. Peers listed in
-`/home/ec2-user/hl/override_gossip_config.json` under `root_node_ips` are always
-retained for latency-based decisions: their `decision` records the real latency
-result and `action` is `keep_peer`.
-`peer_policy.latency_action` preserves the action that the thresholds would otherwise
-have selected. Root peers are never automatically disconnected and never trigger a
-fresh deployment because of latency alone. A local consensus state at least 720
-seconds behind triggers fresh deployment regardless of peer, even if block output
-has stopped. Successful fresh deployments have a 15-minute cooldown so the new
-node can bootstrap before another deployment decision.
+Every peer is measured and written to `summary.json`. By default the guard
+retains root peers on latency failures. Enabling
+`HL_PEER_GUARD_ENFORCE_ROOT_LATENCY=1` or persistent rejections subjects roots
+to the same thresholds as other peers. `peer_policy.latency_action` records the
+latency decision before any root exemption or receipt check.
 
-For non-root peers, the decision uses the window P50: at most 165 ms is accepted;
-above 165 ms and at most 30 seconds rotates the live peer and checks its latest one
-minute without a catch-up delay. Above 30 seconds triggers a full fresh deployment.
-Only a fresh deployment receives five minutes of catch-up before evaluating the
-latest one-minute window.
+By default, a window P50 of at most 165 ms passes. Above 165 ms the guard
+rotates the connection and evaluates the replacement over a complete window.
+`HL_PEER_GUARD_MEASUREMENT_SECONDS` sets the window length.
+`HL_PEER_GUARD_SWITCH_ONLY=1` disables fresh deployments, including recovery
+for consensus lag. Otherwise a P50 above 30 seconds on a latency-enforced peer
+or local consensus lag of at least 720 seconds can trigger fresh deployment.
 The full check interval and apply-time distributions are descriptive; neither
 changes the ingress thresholds used for peer selection.

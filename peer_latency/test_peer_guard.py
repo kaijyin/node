@@ -99,6 +99,34 @@ def config(root: Path) -> GuardConfig:
 
 
 class GuardConfigurationTest(unittest.TestCase):
+    def test_optional_mempool_and_switch_only_for_multiple_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            gossip = Path(directory) / "override_gossip_config.json"
+            policy = gossip.with_name("override_peer_guard_config.json")
+            gossip.write_text(json.dumps({
+                "root_node_ips": [{"Ip": "192.0.2.1"}, {"Ip": "192.0.2.2"}],
+                "try_new_peers": False
+            }))
+            with patch.dict(os.environ, {"HL_GOSSIP_CONFIG": str(gossip),
+                                         "HL_PEER_GUARD_SWITCH_ONLY": "1"}, clear=True):
+                self.assertTrue(GuardConfig.from_environment().require_mempool)
+                policy.write_text('{"require_mempool":false}')
+                settings = GuardConfig.from_environment()
+                self.assertFalse(settings.pinned_root)
+                self.assertFalse(settings.require_mempool)
+                self.assertTrue(settings.switch_only)
+                with patch("peer_guard.PeerGuard") as factory, patch.dict(os.environ, {
+                    "HL_PEER_GUARD_LOCK_PATH": str(Path(directory) / "guard.lock")
+                }):
+                    factory.return_value.hourly.return_value = 0
+                    self.assertEqual(main(["hourly"]), 0)
+                    active = factory.call_args.args[0]
+                    self.assertTrue(active.switch_only)
+                    self.assertFalse(active.require_mempool)
+                policy.write_text('{"require_mempool":"false"}')
+                with self.assertRaisesRegex(GuardError, "require_mempool"):
+                    GuardConfig.from_environment()
+
     def test_default_window_is_one_minute_and_can_be_overridden(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             gossip_config = Path(temporary) / "override_gossip_config.json"
@@ -147,9 +175,10 @@ class StablePeerPolicyTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.guard = PeerGuard(replace(config(Path(self.tmp.name)),
-            accept_p50_ms=160, accept_p50_strict=True,
-            enforce_root_latency=True, stability_p50_ms=300))
+        with patch("peer_guard.NodeNetwork"):
+            self.guard = PeerGuard(replace(config(Path(self.tmp.name)),
+                accept_p50_ms=160, accept_p50_strict=True,
+                enforce_root_latency=True, stability_p50_ms=300))
         self.context = PeerGuardFlowTest.context("1.1.1.1", "stable-session")
 
     def test_environment_enables_strict_root_and_stability_policy(self) -> None:
@@ -291,6 +320,13 @@ class PersistentRejectionTest(unittest.TestCase):
         self.assertTrue(self.guard.remember_rejected_observation(self.record(150, 'missing')))
         entry = self.guard.rejections.value['peers']['1.1.1.1']
         self.assertEqual(next(iter(entry['results'].values()))['reason'], 'mempool_failed')
+
+    def test_latency_only_skips_prior_receipt_failures(self):
+        self.guard.config = replace(self.settings, require_mempool=False)
+        self.assertFalse(self.guard.remember_rejected_observation(self.record(150, 'missing')))
+        self.assertTrue(self.guard.remember_rejected_observation(self.record(170, 'stale')))
+        entry = self.guard.rejections.value['peers']['1.1.1.1']
+        self.assertEqual(next(iter(entry['results'].values()))['reason'], 'latency_failed')
 
     def test_later_success_does_not_remove_a_prior_rejection(self):
         self.guard.remember_rejected_observation(self.record())
@@ -1263,6 +1299,7 @@ class PeerGuardFlowTest(unittest.TestCase):
                 record["peer_policy"],
                 {
                     "is_root_peer": True,
+                    "require_mempool": True,
                     "mode": "measure_and_keep",
                     "latency_decision": "rejected",
                     "latency_action": "fresh_deploy",
@@ -1596,7 +1633,8 @@ class MempoolHealthTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.guard = PeerGuard(config(Path(self.tmp.name)))
+        with patch("peer_guard.NodeNetwork"):
+            self.guard = PeerGuard(config(Path(self.tmp.name)))
         self.context = PeerGuardFlowTest.context("1.1.1.1", "mempool-session")
         self.blocks = [block(i, 100, i + 1) for i in range(61)]
         self.now = self.blocks[-1].begin_ns
@@ -1620,6 +1658,42 @@ class MempoolHealthTest(unittest.TestCase):
         self.assertEqual((result["decision"], result["action"]), ("rejected", "switch_peer"))
         self.assertEqual(result["peer_policy"]["latency_action"], "keep_peer")
         self.assertFalse(result["peer_policy"]["action_overridden"])
+
+    def test_mempool_optional_preserves_health_and_only_latency_rotates_roots(self) -> None:
+        self.guard.config = replace(
+            self.guard.config, require_mempool=False, enforce_root_latency=True,
+            root_peer_ips=frozenset({"1.1.1.1", "2.2.2.2"}), switch_only=True,
+        )
+        for status in ("missing", "stale", "deferred_until_stable", "healthy"):
+            self.guard.mempool_health = Mock(return_value={"status": status})
+            for latency, action in [(164, "keep_peer"), (165, "keep_peer"),
+                                    (166, "switch_peer"), (31000, "switch_peer")]:
+                with self.subTest(status=status, latency=latency):
+                    result = self.guard.observation("hourly", self.context,
+                        [block(i, latency, i + 1) for i in range(61)])
+                    self.assertEqual(result["mempool"]["status"], status)
+                    self.assertEqual(result["action"], action)
+                    self.assertEqual(result["decision"], "accepted" if latency <= 165 else "rejected")
+                    self.assertFalse(result["peer_policy"]["require_mempool"])
+
+    def test_latency_only_ends_selection_on_fast_root_with_no_receipts(self) -> None:
+        self.guard.config = replace(
+            self.guard.config, require_mempool=False, enforce_root_latency=True,
+            root_peer_ips=frozenset({"1.1.1.1", "2.2.2.2"}), switch_only=True,
+        )
+        other = replace(self.context, peer_ip="2.2.2.2",
+                        session=replace(self.context.session, event_id="new", peer_ip="2.2.2.2"))
+        self.guard.wait_for_context = Mock(side_effect=[self.context, other])
+        self.guard.wait_for_measurement = Mock(side_effect=[
+            [block(i, 220, i + 1) for i in range(61)], self.blocks,
+        ])
+        self.guard.context_is_current = Mock(return_value=True)
+        self.guard.switch_peer = Mock(side_effect=AssertionError("unexpected mempool switch"))
+        with patch("peer_guard.time.sleep"):
+            self.assertEqual(self.guard.hourly(), 0)
+        self.guard.network.close_peer.assert_called_once_with("1.1.1.1")
+        self.assertEqual([r["action"] for r in self.guard.journal.observations],
+                         ["switch_peer", "keep_peer"])
 
     def test_recent_real_bundle_accepts_then_stale_timestamp_rejects_despite_touch(self) -> None:
         path = self.receipt(self.now - 30_000_000_000)
