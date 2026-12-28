@@ -216,7 +216,13 @@ class ArchiveSchemaTests(unittest.TestCase):
             with self.subTest(measured_sequences=measured_sequences):
                 self.check_sparse_retention(False, measured_probes=measured_sequences)
 
-    def check_sparse_retention(self, compressed, days=1, coin_days=None, elapsed_days=1, measured_probes=None):
+    def test_lite_retention_respects_session_position_capability(self):
+        for positions in (False, True):
+            with self.subTest(positions=positions):
+                self.check_sparse_retention(True, measured_probes={1}, lite_positions=positions)
+
+    def check_sparse_retention(self, compressed, days=1, coin_days=None, elapsed_days=1, measured_probes=None,
+                               lite_positions=None):
         version = 11 if measured_probes is None else 14
         context_kind = 8 if measured_probes is None else 11
         with tempfile.TemporaryDirectory() as temp:
@@ -227,7 +233,8 @@ class ArchiveSchemaTests(unittest.TestCase):
                 schema_version=version, journal_layout='time-bucket-v3', shards=[dict(session_id=42)])))
             (directory / 'session.json').write_text(json.dumps(dict(
                 layout='time-bucket-v3', session_id=42, coins=['BTC'], saveInterval_s=300,
-                mark_px_enabled=context_kind == 8, alo_probe_enabled=context_kind == 11)))
+                mark_px_enabled=context_kind == 8, alo_probe_enabled=context_kind == 11,
+                **(dict(capture_mode='lite', positions_enabled=lite_positions) if lite_positions is not None else {}))))
             (directory / 'commit.json').write_text(json.dumps(dict(
                 session_id=42, last_segment=3, sequence=5)))
             session = pruner.Session(root, directory)
@@ -236,7 +243,10 @@ class ArchiveSchemaTests(unittest.TestCase):
                 bucket = seconds // 300 * 300
                 tag = {1: 1, 4: 0, 6: 2, 8: 7, 11: 9}[kind]
                 stamp = seconds * pruner.SECOND
-                data = struct.pack('<IQQQqqqI', version, 42, sequence, 1,
+                compact = lite_positions is not None and kind == 4
+                if compact:
+                    tag = 11
+                data = struct.pack('<IQQQqqqI', 15 if compact else version, 42, sequence, 1,
                                    stamp, stamp, stamp, 3) + b'BTC' + bytes([tag])
                 if kind == 8:
                     data += struct.pack('<qqQBB', 10000000000, stamp, sequence, 0, 0)
@@ -274,12 +284,12 @@ class ArchiveSchemaTests(unittest.TestCase):
                 wire += footer + struct.pack('<II', pruner.crc(footer), 0)
                 session.index_path(segment).write_bytes(wire)
             older_book = event(3, 600, 4, 2, True)
-            older_positions = event(3, 600, 6, 2, True)
+            older_positions = [] if lite_positions is False else [event(3, 600, 6, 2, True)]
             latest_book = event(5, 1000, 4, 3, True)
-            latest_positions = event(5, 1000, 6, 3, True)
+            latest_positions = [] if lite_positions is False else [event(5, 1000, 6, 3, True)]
             (directory / 'latest_snapshot.json').write_text(json.dumps(dict(
                 session_id=42, cutoff_sequence=5, locations=[latest_book],
-                positions=[latest_positions], context=[latest_context])))
+                positions=latest_positions, context=[latest_context])))
             # The first retained segment starts at 400s, inside [300s,600s).
             # Keep both frames even though the whole bucket predates the 700s cutoff.
             from test_mempool_archive import compress
@@ -300,7 +310,9 @@ class ArchiveSchemaTests(unittest.TestCase):
                 expected = [old_context] if 1 in measured_probes else []
             self.assertEqual(retained['checkpoint']['context'], expected)
             self.assertEqual(retained['checkpoint']['locations'], [older_book])
-            self.assertEqual(retained['checkpoint']['positions'], [older_positions])
+            self.assertEqual(retained['checkpoint']['positions'], older_positions)
+            for loc in older_positions + latest_positions:
+                self.assertTrue(session.path(loc).exists())
             self.assertEqual(session.path(old_context).exists(), old_context in expected)
             self.assertTrue(session.path(latest_context).exists())
             reopened = pruner.Session(root, directory)

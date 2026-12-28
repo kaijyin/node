@@ -168,9 +168,15 @@ class Session:
         mode = self.meta.get('capture_mode', 'full')
         if mode not in ('full', 'lite', 'bbo'):
             raise ValueError('invalid capture mode')
+        self.mode = mode
         self.compact = mode != 'full'
-        if self.compact and self.meta.get('positions_enabled') is not False:
-            raise ValueError('compact archive cannot contain positions')
+        positions = self.meta.get('positions_enabled')
+        if self.compact and not isinstance(positions, bool):
+            raise ValueError('invalid compact position capability')
+        if mode == 'bbo' and positions:
+            raise ValueError('BBO archive cannot contain positions')
+        # Full always needs paired checkpoints. Older Lite sessions predate fills.
+        self.require_positions = not self.compact or positions
         self.coins = self.meta['coins']
         self.last = self.commit['last_segment']
         self.old = read_json(directory / 'retention.json') if (directory / 'retention.json').exists() else None
@@ -328,9 +334,7 @@ class Session:
         latest = read_json(self.directory / 'latest_snapshot.json')
         if latest.get('session_id') != self.id:
             raise ValueError('invalid latest checkpoint')
-        # Compact checkpoints capture the latest BBO plus the optional
-        # trigger/TWAP baselines. Full sessions still require matching fills.
-        required_kinds = (4,) if self.compact else (4, 6)
+        required_kinds = (4, 6) if self.require_positions else (4,)
         candidates = {}
         # Only enumerate buckets at/before the boundary, never all seven days
         # of tiny payload files. A previous retained anchor remains eligible.
@@ -437,7 +441,7 @@ class Session:
             raise ValueError('checkpoint context is incomplete')
         checkpoint = {'session_id': self.id, 'cutoff_sequence': sequence,
                       'locations': [locations[i, 4] for i in range(len(self.coins))],
-                      'positions': [] if self.compact else [locations[i, 6] for i in range(len(self.coins))],
+                      'positions': [locations[i, 6] for i in range(len(self.coins))] if self.require_positions else [],
                       'context': sorted(context.values(), key=lambda x:x['sequence'])}
         protected = []
         for seed in (checkpoint, latest):
@@ -469,7 +473,7 @@ def atomic_json(path, value):
         os.close(fd)
 
 
-def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None):
+def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None, lite_days=None):
     root = root.resolve(strict=True)
     # The file lives on the shared bind mount, so host migration and container
     # retention coordinate on the same inode rather than separate /tmp locks.
@@ -487,7 +491,7 @@ def run(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=N
                     'sessions_expired': 0, 'sessions_skipped': [], 'files': 0,
                     'allocated_bytes': 0, 'logical_bytes': 0, 'failures': []}, {}
         try:
-            return run_locked(root, days, now_ns, apply, coin_days, xyz_keep, address_days)
+            return run_locked(root, days, now_ns, apply, coin_days, xyz_keep, address_days, lite_days)
         finally:
             for reader in _archive_readers.values():
                 reader.close()
@@ -561,7 +565,7 @@ def native_replay_cutoff(root, cutoff):
     return cutoff, None
 
 
-def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None):
+def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address_days=None, lite_days=None):
     root = root.resolve(strict=True)
     manifest_path = root / 'manifest.json'
     manifest_text = manifest_path.read_text()
@@ -571,22 +575,26 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address
     active = {s['session_id'] for s in manifest['shards']}
     coin_days = coin_days or {}
     address_days = address_days or {}
-    if days < 1 or any(n < days for n in (*coin_days.values(), *address_days.values())):
+    if lite_days is None:
+        lite_days = days
+    if days < 1 or any(n < days for n in (lite_days, *coin_days.values(), *address_days.values())):
         raise ValueError('retention extensions must be at least the positive default')
     cutoffs, seeds = {}, {}
-    for duration in sorted({days, *coin_days.values()}):
+    for duration in sorted({days, lite_days, *coin_days.values()}):
         cutoffs[duration], seeds[duration] = native_replay_cutoff(root, now_ns - duration * 86400 * SECOND)
     requested_cutoff = now_ns - days * 86400 * SECOND
     cutoff, native_seed = cutoffs[days], seeds[days]
     coin_cutoffs = {coin_dir(c): cutoffs[n] for c, n in coin_days.items()}
     address_cutoffs = {address.lower(): now_ns - n * 86400 * SECOND for address, n in address_days.items()}
-    shared_cutoff = min(cutoffs.values())
+    # A longer Lite window only extends market sessions, not independent auxiliary archives.
+    shared_cutoff = min(cutoff, *coin_cutoffs.values()) if coin_cutoffs else cutoff
     summary = {'root': str(root), 'apply': apply, 'retention_days': days,
                'cutoff_utc': dt.datetime.fromtimestamp(cutoff / SECOND, dt.timezone.utc).isoformat(),
                'sessions_pruned': 0, 'sessions_expired': 0, 'sessions_skipped': [],
                'files': 0, 'allocated_bytes': 0, 'logical_bytes': 0, 'failures': [],
                'requested_cutoff_ns': requested_cutoff, 'native_mark_seed': native_seed,
                'coin_retention_days': coin_days, 'address_retention_days': address_days,
+               'lite_retention_days': lite_days,
                'effective_cutoffs_ns': cutoffs,
                'native_mark_seeds': seeds, 'shared_cutoff_ns': shared_cutoff,
                'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,
@@ -609,7 +617,8 @@ def run_locked(root, days, now_ns, apply, coin_days=None, xyz_keep=None, address
                 retired_directories.update(coin_dir(c) for c in excluded)
                 summary['xyz_sessions_retired'].append(session.id)
             # A shared session's index and checkpoints are indivisible.
-            duration = max([days] + [coin_days.get(c, days) for c in session.coins])
+            minimum = lite_days if lite_days > days and session.mode == 'lite' else days
+            duration = max([minimum] + [coin_days.get(c, days) for c in session.coins])
             session_cutoffs[session.id] = cutoffs[duration]
             for coin in session.coins:
                 name = coin_dir(coin)
@@ -861,6 +870,7 @@ def main():
     parser.add_argument('--data-root', type=Path,
                         help='Mounted node data directory (defaults to --root parent)')
     parser.add_argument('--days', type=int, default=7)
+    parser.add_argument('--lite-days', type=int, help='Minimum retention for Lite market sessions only')
     parser.add_argument('--coin-days', default='', help='Extensions, e.g. BTC=14,ETH=14,HYPE=14; others use --days')
     parser.add_argument('--address-days', default='', help='Per-address extensions for replicaActions and monitor_address, as 0x<40 hex digits>=days')
     parser.add_argument('--address-days-file', type=Path,
@@ -873,6 +883,8 @@ def main():
     args = parser.parse_args()
     if args.days < 1:
         parser.error('--days must be positive')
+    if args.lite_days is not None and args.lite_days < args.days:
+        parser.error('--lite-days must not shorten the default retention')
     try:
         coin_days = parse_coin_days(args.coin_days, args.days)
         address_days = parse_address_days(args.address_days, args.days, args.address_days_file)
@@ -889,7 +901,7 @@ def main():
             return
         now_ns = args.now_ns or time.time_ns()
         if not args.all_versions:
-            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days)
+            summary, plans = run(args.root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days, args.lite_days)
             if args.plan_output:
                 atomic_json(args.plan_output, {'summary': summary, 'plans': plans})
             print(json.dumps(summary, sort_keys=True), flush=True)
@@ -906,7 +918,7 @@ def main():
         results, failures = [], []
         for root in roots:
             try:
-                summary, plans = run(root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days)
+                summary, plans = run(root, args.days, now_ns, args.apply, coin_days, xyz_keep, address_days, args.lite_days)
                 results.append({'summary': summary, 'plans': plans})
                 print(json.dumps(summary, sort_keys=True), flush=True)
                 if summary['sessions_skipped'] or summary['failures']:
@@ -916,6 +928,7 @@ def main():
                 failures.append(failure)
                 print(json.dumps(failure), file=sys.stderr, flush=True)
         summary = {'event': 'market_archive_cleanup_completed', 'archive_roots': len(roots),
+                   'lite_retention_days': args.lite_days or args.days,
                    'coin_retention_days': coin_days,
                    'address_retention_days': address_days,
                    'xyz_keep_coins': sorted(xyz_keep) if xyz_keep is not None else None,

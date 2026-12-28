@@ -40,12 +40,12 @@ class CoinRetentionTests(unittest.TestCase):
         os.utime(path, (NOW-age*DAY, NOW-age*DAY))
         return path
 
-    def session(self, sid, coins, age, version=11, kind=1, mode=None):
+    def session(self, sid, coins, age, version=11, kind=1, mode=None, positions=False):
         directory = self.root/'.sessions'/str(sid)
         (directory/'index').mkdir(parents=True)
         (directory/'session.json').write_text(json.dumps(dict(
             layout='time-bucket-v3', session_id=sid, coins=coins, saveInterval_s=300,
-            **(dict(capture_mode=mode, positions_enabled=False) if mode else {}))))
+            **(dict(capture_mode=mode, positions_enabled=positions) if mode else {}))))
         (directory/'commit.json').write_text(json.dumps(dict(session_id=sid, last_segment=1, sequence=1)))
         t = NOW-age*DAY
         coin = coins[0].encode()
@@ -68,6 +68,24 @@ class CoinRetentionTests(unittest.TestCase):
                          f'fills.{sid}.1.hmd', f'mempool_txn.{sid}.1.hmd', f'mempool_txn.{sid}.jsonl.zst'):
                 files.append(self.payload(f'{c}/{self.stamp(age)}/{stem}', age))
         return files
+
+    def test_lite_extension_only_applies_to_lite_shards(self):
+        policy = {'BTC': 60, 'ETH': 7, 'SOL': 7}
+        kept = self.session(30, ['BTC'], 59) + self.session(31, ['ETH'], 6)
+        kept += self.session(32, ['SOL', 'XMR'], 29, 15, 12, 'lite', True)
+        expired = self.session(33, ['ETH'], 8) + self.session(34, ['SOL'], 8)
+        expired += self.session(35, ['SOL', 'XMR'], 31, 15, 12, 'lite', True)
+        expired += self.session(36, ['XMR'], 6, 15, 12, 'bbo')
+        expired.append(self.payload(f'replica/markPx/{self.stamp(8)}/SOL.jsonl.zst', 8))
+        for apply in (False, True):
+            result, plans = pruner.run(self.root, 5, NOW*pruner.SECOND, apply, policy, lite_days=30)
+            self.assertEqual(result['lite_retention_days'], 30)
+            self.assertFalse(result['sessions_skipped'] or result['failures'])
+            self.assertEqual(set(plans), {33, 34, 35, 36})
+            self.assertTrue(all(p.exists() for p in kept))
+            self.assertTrue(all(p.exists() != apply for p in expired))
+        with self.assertRaises(ValueError):
+            pruner.run(self.root, 5, NOW*pruner.SECOND, False, policy, lite_days=4)
 
     def test_compact_hyper_bbo_expires_without_requiring_fills(self):
         keep = self.session(21, ['SOL'], 3, version=15, kind=12, mode='lite')

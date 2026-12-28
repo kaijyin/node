@@ -117,11 +117,12 @@ Hunter 的 alpha1、alpha2 和
 
 ### 定时清理
 
-`pruner` 每 5 分钟运行一次。Compose 通过 `MARKET_DATA_RETENTION_COIN_DAYS` 将 BTC 行情归档及其中的 ALO 延迟探测记录滚动保留 30 天。
+`pruner` 每 5 分钟运行一次。`MARKET_DATA_RETENTION_COIN_DAYS` 中的 `BTC=60` 将 BTC 行情归档及其中的 ALO 延迟探测记录滚动保留 60 天。
+使用 `hyperliquid-live-prune.timer` 的主机每次从 `/etc/hl/pruner/env` 读取规则，变更时需与 Compose 默认值同步。
 ETH、SOL、XRP、ZEC、NEAR、`xyz:NVDA`、`xyz:SKHX` 和 `xyz:ANT` 的行情归档保留 7 天，其他在采合约默认保留 5 天。
 `MARKET_DATA_RETENTION_ADDRESS_DAYS` 将 55d6、账号 1（6b11）和账号 2（5dd7）的链上请求和回执
 （`replicaActions`）以及已采集的成交、订单和仓位记录（`monitor_address`）保留 60 天。
-2026-12-20 入榜的 59 个 BTC 做市地址中，55d6 沿用 60 天规则，其余 58 个地址的独立保留期为 20 天，其 BTC `monitor_address` 记录随合约保留 30 天。
+2026-12-20 入榜的 59 个 BTC 做市地址中，55d6 沿用 60 天规则，其余 58 个地址的独立保留期为 20 天，其 BTC `monitor_address` 记录随合约保留 60 天。
 清理器通过 `MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE` 读取只读挂载的
 [`pruner/market_data_address_days.txt`](pruner/market_data_address_days.txt)，每行填一个 `地址=天数`。
 文件与环境变量的地址不能重复。文件缺失、为空或规则无效时，本轮清理会在删除前停止。

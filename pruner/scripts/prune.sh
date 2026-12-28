@@ -15,6 +15,7 @@ STREAMING_RETENTION_MINUTES="${NODE_STREAMING_RETENTION_MINUTES:-60}"
 MEMPOOL_RETENTION_MINUTES="${NODE_MEMPOOL_RETENTION_MINUTES:-60}"
 MARKET_DATA_PATH="${MARKET_DATA_PATH:-${DATA_PATH}/market-data}"
 MARKET_DATA_RETENTION_DAYS="${MARKET_DATA_RETENTION_DAYS:-7}"
+MARKET_DATA_LITE_RETENTION_DAYS="${MARKET_DATA_LITE_RETENTION_DAYS:-$MARKET_DATA_RETENTION_DAYS}"
 MARKET_DATA_RETENTION_COIN_DAYS="${MARKET_DATA_RETENTION_COIN_DAYS:-}"
 MARKET_DATA_RETENTION_ADDRESS_DAYS="${MARKET_DATA_RETENTION_ADDRESS_DAYS:-}"
 MARKET_DATA_XYZ_KEEP_COINS="${MARKET_DATA_XYZ_KEEP_COINS:-}"
@@ -38,9 +39,10 @@ validate_retention NODE_ABCI_RETENTION_MINUTES "$ABCI_RETENTION_MINUTES"
 validate_retention NODE_STREAMING_RETENTION_MINUTES "$STREAMING_RETENTION_MINUTES"
 validate_retention NODE_MEMPOOL_RETENTION_MINUTES "$MEMPOOL_RETENTION_MINUTES"
 validate_retention MARKET_DATA_RETENTION_DAYS "$MARKET_DATA_RETENTION_DAYS"
+validate_retention MARKET_DATA_LITE_RETENTION_DAYS "$MARKET_DATA_LITE_RETENTION_DAYS"
 # Validate archive policy before any live-stream or state deletion as well.
 market_args=(--root "$MARKET_DATA_PATH" --data-root "$DATA_PATH" --all-versions
-    --days "$MARKET_DATA_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS"
+    --days "$MARKET_DATA_RETENTION_DAYS" --lite-days "$MARKET_DATA_LITE_RETENTION_DAYS" --coin-days "$MARKET_DATA_RETENTION_COIN_DAYS"
     --address-days "$MARKET_DATA_RETENTION_ADDRESS_DAYS" --xyz-keep "$MARKET_DATA_XYZ_KEEP_COINS")
 if [[ -n "${MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE:-}" ]]; then
     market_args+=(--address-days-file "$MARKET_DATA_RETENTION_ADDRESS_DAYS_FILE")
@@ -149,6 +151,7 @@ fi
 
 log "Market archive cleanup: default ${MARKET_DATA_RETENTION_DAYS} days; coin extensions ${MARKET_DATA_RETENTION_COIN_DAYS:-none}; address extensions ${MARKET_DATA_RETENTION_ADDRESS_DAYS:-none}; all versions plus checkpoint dependencies"
 log "XYZ archive keep list: ${MARKET_DATA_XYZ_KEEP_COINS:-disabled}"
+log "Lite market session minimum retention ${MARKET_DATA_LITE_RETENTION_DAYS} days"
 # Discover versions even when the active alias uses a host-absolute path that
 # is unavailable inside this container. Never silently skip a broken alias.
 if ! python3 "$(dirname -- "${BASH_SOURCE[0]}")/prune_market_data.py" \
